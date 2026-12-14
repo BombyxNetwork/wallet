@@ -1,0 +1,51 @@
+@font-face {
+  font-family: Inter;
+  src: url(/fonts/inter-variable.woff2);
+  font-weight: 100 900;
+}
+@font-face {
+  font-family: GeistMono;
+  src: url(/fonts/geist-mono-variable.woff2);
+  font-weight: 100 900;
+}
+:root {
+  color-scheme: light;
+  --p2-canvas: #f4f5f6;
+  --p2-panel: #fff;
+  --p2-card: #f4f5f6;
+  --p2-control: #e8eaec;
+  --p2-ink: #121316;
+  --p2-muted: #61656d;
+  --p2-faint: var(--p2-muted);
+  --p2-divider: #e7e8eb;
+  --p2-brass: var(--p2-ink);
+  --p2-gain: #097450;
+  --p2-gain-bg: #e8f7ef;
+  --p2-loss: #b52232;
+  --p2-red-soft: #fff1f1;
+  --p2-inset-hairline: inset 0 0 0 1px var(--p2-divider);
+  --p2-font: Inter, system-ui, sans-serif;
+  --p2-font-mono: GeistMono, ui-monospace, monospace;
+  --silk-filter: none;
+  --hero: #f6f7f8;
+  --glass: rgb(255 255 255/0.67);
+  --p2-track: #eff0f2;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --p2-canvas: #070708;
+  --p2-panel: #101113;
+  --p2-card: #1c1e21;
+  --p2-control: #2c2e33;
+  --p2-ink: #f8f9fb;
+  --p2-muted: #a7abb3;
+  --p2-divider: #2d3035;
+  --p2-gain: #71e0b1;
+  --p2-gain-bg: #18372b;
+  --p2-loss: #ff9ca4;
+  --p2-red-soft: #351c22;
+  --hero: #1b1d20;
+  --glass: rgb(0 0 0/0.18);
+  --silk-filter: invert(1);
+  --p2-track: #24262b;
+}

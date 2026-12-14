@@ -1,0 +1,40 @@
+{
+  "name": "@bombyx/extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "prepare:sdk": "npm --prefix ../sdk/ts run build",
+    "postinstall": "wxt prepare",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "build": "npm run prepare:sdk && wxt build",
+    "dev": "wxt",
+    "zip": "wxt zip"
+  },
+  "dependencies": {
+    "i18next": "^26.4.0",
+    "i18next-browser-languagedetector": "^8.2.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-i18next": "^17.0.12",
+    "uqr": "^0.1.3",
+    "@bombyx/sdk": "file:../sdk/ts",
+    "@noble/ciphers": "2.1.1",
+    "hash-wasm": "4.12.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.58.2",
+    "@types/chrome": "^0.0.280",
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@wxt-dev/module-react": "^1.1.3",
+    "tsx": "^4.23.5",
+    "typescript": "^5.9.0",
+    "wxt": "0.20.27"
+  }
+}

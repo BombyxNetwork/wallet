@@ -1,0 +1,34 @@
+{
+  "name": "bombyx-wallet",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "preview:build": "node scripts/build-preview.mjs",
+    "dev": "npm run preview:build && next dev --hostname 127.0.0.1 --port 3005",
+    "build": "node scripts/check-html.mjs && npm run preview:build && next build && npm run export:node",
+    "export:node": "node scripts/export-node.mjs",
+    "start": "next start --hostname 127.0.0.1 --port 3005",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test scripts/wallet.test.mjs lib/*.test.mjs"
+  },
+  "dependencies": {
+    "@scure/base": "2.0.0",
+    "next": "^16.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@noble/hashes": "2.5.0",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "0.28.2",
+    "i18next": "26.7.2",
+    "i18next-browser-languagedetector": "8.3.1",
+    "react-i18next": "17.1.13",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "uqr": "0.1.3"
+  }
+}
