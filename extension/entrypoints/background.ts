@@ -1,9 +1,11 @@
-import { action, allowed, type Approval } from "../lib/provider";
+import { action, allowed, signing, type Approval } from "../lib/provider";
+import { connect, normalize } from "../lib/network";
+import type { Site } from "../lib/keyring";
 
 type Pending = {
-  key: string;
   tab: number;
   document: string;
+  origin: string;
   id: string;
   token: string;
   request: Approval;
@@ -12,17 +14,51 @@ type Pending = {
   expires: number;
 };
 type Reply = { id: string; result?: unknown; error?: string };
+const LIFETIME = 5 * 60 * 1000;
 
 export default defineBackground(() => {
   const session = chrome.storage.session;
-  const ready = chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+  const local = chrome.storage.local;
+  const ready = Promise.all([
+    local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }),
+    session.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }),
+  ]);
   const popup = chrome.runtime.getURL("popup.html");
+  const onboarding = chrome.runtime.getURL("onboarding.html");
   const serial = <T>(task: () => Promise<T>) =>
     navigator.locks.request("bombyx-requests", async () => {
       await ready;
       return task();
     });
-  const grantKey = (tab: number) => "grant:" + tab;
+  async function sites(): Promise<Record<string, Site>> {
+    return (await local.get("sites")).sites ?? {};
+  }
+  async function grant(origin: string) {
+    const site = (await sites())[origin];
+    if (!site) return;
+    const { accounts = [] } = await local.get("accounts");
+    return (accounts as { index: number; address: string }[]).some(
+      (a) => a.index === site.index && a.address === site.address,
+    )
+      ? site
+      : undefined;
+  }
+  async function broadcast(origin: string | null, event: string) {
+    const tabs = await chrome.tabs.query({});
+    await Promise.all(
+      tabs.map((t) =>
+        t.id ? chrome.tabs.sendMessage(t.id, { type: "event", origin, event }).catch(() => undefined) : undefined,
+      ),
+    );
+  }
+  async function revoke(origin: string) {
+    const all = await sites();
+    if (!all[origin]) return false;
+    delete all[origin];
+    await local.set({ sites: all });
+    await broadcast(origin, "disconnect");
+    return true;
+  }
   async function end(p: Pending, result?: unknown, error = "Request rejected") {
     await session.remove("pending");
     const reply: Reply = { id: p.id, result, error: result === undefined ? error : undefined };
@@ -37,31 +73,76 @@ export default defineBackground(() => {
     }
     return p;
   }
-  async function handle(m: any, sender: chrome.runtime.MessageSender) {
-    if (sender.id !== chrome.runtime.id || !sender.url) return null;
-    const p = await active();
-    if (sender.url === popup && m.type === "lock") {
-      if (p) await end(p);
-      await session.clear();
-      return true;
-    }
-    if (sender.url.startsWith(popup + "#")) {
-      if (!p || sender.url !== popup + "#" + p.token || m.token !== p.token || sender.tab?.id !== p.popup) return null;
+  async function arm() {
+    const { seed } = await session.get("seed");
+    if (!seed) return chrome.alarms.clear("autolock");
+    const { settings } = await local.get("settings");
+    const minutes = Number(settings?.autolock) || 15;
+    await chrome.alarms.create("autolock", { delayInMinutes: minutes });
+  }
+  async function lock() {
+    await session.remove("seed");
+    await chrome.alarms.clear("autolock");
+  }
+  async function network() {
+    const { net } = await local.get("net");
+    return (await connect(normalize(net))).network;
+  }
+  async function trusted(m: any, sender: chrome.runtime.MessageSender, p: Pending | undefined) {
+    const url = sender.url!;
+    if (url.startsWith(popup + "#")) {
+      if (!p || url !== popup + "#" + p.token || m.token !== p.token || sender.tab?.id !== p.popup) return null;
+      if (m.type === "touch") return arm().then(() => true);
       if (m.type === "view") return p.request;
-      if (m.type === "approve") {
-        if (p.request.action.method === "connect" && typeof m.result === "string") {
-          await session.set({ [grantKey(p.tab)]: { key: p.key, address: m.result } });
-        } else {
-          const grant = (await session.get(grantKey(p.tab)))[grantKey(p.tab)];
-          if (!p.request.address || grant?.key !== p.key || grant.address !== p.request.address) {
-            await end(p);
-            return false;
-          }
+      if (m.type !== "approve") {
+        await end(p);
+        return true;
+      }
+      const a = p.request.action;
+      if (a.method === "connect") {
+        const r = m.result;
+        if (!r || typeof r.address !== "string" || !Number.isInteger(r.index)) {
+          await end(p);
+          return false;
         }
-        await end(p, m.result);
-      } else await end(p);
+        const all = await sites();
+        all[p.origin] = { origin: p.origin, index: r.index, address: r.address, at: Date.now() };
+        await local.set({ sites: all });
+        await end(p, r.address);
+        return true;
+      }
+      const g = await grant(p.origin);
+      if (!g || g.address !== p.request.address || m.result === undefined) {
+        await end(p);
+        return false;
+      }
+      await end(p, m.result);
       return true;
     }
+    if (m.type === "touch") return arm().then(() => true);
+    if (m.type === "lock") {
+      await lock();
+      return true;
+    }
+    if (m.type === "revoke" && typeof m.origin === "string") return revoke(m.origin);
+    if (m.type === "reset") {
+      if (p) await end(p);
+      await chrome.alarms.clear("autolock");
+      await broadcast(null, "disconnect");
+      return true;
+    }
+    if (m.type === "accounts") {
+      const all = await sites();
+      for (const origin of Object.keys(all)) if (!(await grant(origin))) await revoke(origin);
+      return true;
+    }
+    return null;
+  }
+  async function handle(m: any, sender: chrome.runtime.MessageSender) {
+    if (sender.id !== chrome.runtime.id || !sender.url || !m || typeof m !== "object") return null;
+    const p = await active();
+    if (sender.url === popup || sender.url.startsWith(popup + "#") || sender.url.startsWith(onboarding))
+      return trusted(m, sender, p);
     const tab = sender.tab?.id,
       document = sender.documentId,
       origin = sender.origin;
@@ -74,54 +155,62 @@ export default defineBackground(() => {
       new URL(sender.url).origin !== origin
     )
       return null;
-    const key = JSON.stringify([tab, document, origin]);
-    const grant = (await session.get(grantKey(tab)))[grantKey(tab)];
     if (m.type === "leave") {
-      if (grant?.key === key) await session.remove(grantKey(tab));
-      if (p?.key === key) await end(p);
+      if (p && p.tab === tab && p.document === document) await end(p);
       return true;
     }
     const id = m.id;
     if (m.type !== "request" || typeof id !== "string" || id.length !== 36) return null;
     const a = action(m.action);
-    const address = grant?.key === key ? grant.address : undefined;
-    if (a.method !== "connect" && !address) return { id, error: "Connect first" };
-    if (a.method === "getAddress") return { id, result: address };
-    if (p) return { id, error: "A request is pending" };
+    const g = await grant(origin);
+    if (a.method === "getNetwork") return { id, result: await network() };
+    if (a.method === "disconnect") return { id, result: await revoke(origin) };
+    if (a.method === "getAddress") return g ? { id, result: g.address } : { id, error: "Connect first" };
+    if (a.method === "connect" && g) return { id, result: g.address };
+    if (signing(a) && !g) return { id, error: "Connect first" };
+    if (p) return { id, error: "Another request is waiting for approval" };
     const token = crypto.randomUUID();
     const w = await chrome.windows.create({
       type: "popup",
       url: popup + "#" + token,
-      width: 399,
-      height: 675,
+      width: 380,
+      height: 640,
       focused: true,
     });
     const popupTab = w?.tabs?.[0]?.id;
     if (!popupTab || !w?.id) throw Error("Window unavailable");
     const pending: Pending = {
-      key,
       tab,
       document,
+      origin,
       id,
       token,
-      request: { origin, action: a, address },
+      request: { origin, action: a, address: g?.address, index: g?.index },
       popup: popupTab,
       window: w.id,
-      expires: Date.now() + 120000,
+      expires: Date.now() + LIFETIME,
     };
     await session.set({ pending });
     return { pending: true };
   }
   chrome.runtime.onMessage.addListener((m, sender, respond) => {
-    serial(() => handle(m, sender)).then(respond, () => respond(null));
+    serial(() => handle(m, sender)).then(respond, (e) =>
+      respond(e instanceof Error && e.message === "Invalid request" ? { error: e.message } : null),
+    );
     return true;
+  });
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === "autolock") void serial(lock);
   });
   chrome.tabs.onRemoved.addListener(
     (tab) =>
       void serial(async () => {
-        await session.remove(grantKey(tab));
         const p = await active();
         if (p && (p.tab === tab || p.popup === tab)) await end(p);
       }),
   );
+  chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+    await ready;
+    if (reason === "install" && !(await local.get("vault")).vault) await chrome.tabs.create({ url: onboarding });
+  });
 });

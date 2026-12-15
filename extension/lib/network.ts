@@ -1,29 +1,14 @@
-import {
-  formatBomx,
-  NodeRpc,
-  chainId,
-  networkOf,
-  toHex,
-  parseAddress,
-  addressToText,
-  parseDec,
-  MAX_AMOUNT,
-  encodeTx,
-  encodeOutput,
-  txid,
-  SIG_LEN,
-  type Tx,
-  type Output,
-  type Utxo,
-} from "@bombyx/sdk";
-import type { deriveSigner } from "@bombyx/sdk/signing";
+import { formatBomx, NodeRpc, HttpError, chainId, networkOf, toHex, parseDec, MAX_AMOUNT } from "@bombyx/sdk";
 
-export type Signer = ReturnType<typeof deriveSigner>;
-export const defaults = {
+export type Network = { rpc: string; api: string; web: string };
+export const defaults: Network = {
   rpc: "https://rpc.devnet.bombyx.network/",
-  explorer: "https://explorer.devnet.bombyx.network",
+  api: "https://explorer-api.devnet.bombyx.network",
+  web: "https://explorer.devnet.bombyx.network",
 };
-export type Network = typeof defaults;
+export const publicNetwork = "bombyx-devnet-pouw";
+const legacyExplorer = "https://explorer.devnet.bombyx.network";
+
 export function endpoint(value: string) {
   const u = new URL(value);
   if (
@@ -36,8 +21,29 @@ export function endpoint(value: string) {
     throw Error("endpoint");
   return u.href;
 }
-export async function connect(n: Network) {
-  const rpc = new NodeRpc({
+const base = (value: string) => endpoint(value).replace(/\/$/, "");
+
+export function normalize(stored: unknown): Network {
+  if (!stored || typeof stored !== "object") return defaults;
+  const v = stored as Record<string, unknown>;
+  try {
+    if (typeof v.rpc === "string" && typeof v.api === "string" && typeof v.web === "string")
+      return { rpc: endpoint(v.rpc), api: base(v.api), web: base(v.web) };
+    if (typeof v.rpc === "string" && typeof v.explorer === "string") {
+      const rpc = endpoint(v.rpc);
+      if (rpc === defaults.rpc && base(v.explorer) === legacyExplorer) return defaults;
+      return { rpc, api: base(v.explorer), web: base(v.explorer) };
+    }
+  } catch {}
+  return defaults;
+}
+export const isDefault = (n: Network) => n.rpc === defaults.rpc && n.api === defaults.api && n.web === defaults.web;
+export function origins(n: Network) {
+  return [...new Set([n.rpc, n.api, n.web].map((v) => new URL(v).protocol + "//" + new URL(v).hostname + "/*"))];
+}
+
+export function rpcClient(n: Network) {
+  return new NodeRpc({
     url: endpoint(n.rpc),
     user: "",
     password: "",
@@ -47,62 +53,48 @@ export async function connect(n: Network) {
         headers: { "Content-Type": "application/json" },
         credentials: "omit",
         redirect: "error",
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(15000),
       }),
   });
+}
+export async function connect(n: Network) {
+  const rpc = rpcClient(n);
   const info = await rpc.getInfo();
+  if (n.rpc === defaults.rpc && info.network !== publicNetwork) throw Error("network");
   if (networkOf(info.network) !== "dev" || toHex(chainId(info.network)) !== info.chain_id) throw Error("network");
-  return { rpc, network: info.network };
+  return { rpc, network: info.network, height: info.height };
 }
-export function payment(s: Signer, coins: Utxo[], destination: string, atoms: string) {
-  const to = parseAddress(destination, "dev");
-  const amount = parseDec(atoms, "amount", MAX_AMOUNT);
-  if (!amount || toHex(to) === s.owner) throw Error("amount");
-  const tx: Tx = { kind: "transfer", inputs: [], outputs: [] };
-  const spent: Output[] = [];
-  const pay = (address: string, value: bigint): Output => ({ value: String(value), lock: { type: "pay", address } });
-  let total = 0n;
-  for (const coin of coins.toSorted((a, b) =>
-    BigInt(a.amount) > BigInt(b.amount) ? -1 : BigInt(a.amount) < BigInt(b.amount) ? 1 : 0,
-  )) {
-    total += parseDec(coin.amount, "value", MAX_AMOUNT);
-    spent.push(pay(s.owner, BigInt(coin.amount)));
-    tx.inputs.push({ txid: coin.txid, index: coin.index, policy: s.policy, signature: "00".repeat(SIG_LEN) });
-    if (total <= amount) continue;
-    tx.outputs = [pay(toHex(to), amount), pay(s.owner, 1n)];
-    const fee = 2n * BigInt(encodeTx(tx).length);
-    if (total < amount + fee) continue;
-    const change = total - amount - fee;
-    tx.outputs.pop();
-    if (change) tx.outputs.push(pay(s.owner, change));
-    return {
-      destination: addressToText("dev", to),
-      fee,
-      amount,
-      prepared: { tx_hex: toHex(encodeTx(tx)), txid: txid(tx), spent_hex: spent.map((o) => toHex(encodeOutput(o))) },
-      intent: { to: toHex(to), amount, maxFee: fee },
-    };
-  }
-  throw Error("funds");
+export type Chain = Awaited<ReturnType<typeof connect>>;
+
+export async function api<T = any>(n: Network, path: string, query: Record<string, string> = {}): Promise<T> {
+  const q = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== ""));
+  const r = await fetch(base(n.api) + path + (q.size ? "?" + q : ""), {
+    redirect: "error",
+    credentials: "omit",
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!r.ok) throw new HttpError(r.status, path, null);
+  if (!(r.headers.get("content-type") || "").includes("json")) throw Error("indexer");
+  return r.json();
 }
-export type Payment = ReturnType<typeof payment>;
+export async function indexer(n: Network, network: string) {
+  const stats = await api(n, "/api/stats");
+  if (stats.network !== network) throw Error("network");
+  return stats as { height: number; indexed_height: number; network: string };
+}
+
 export type Activity = { txid: string; delta_atoms: string; height: number };
 export function formatDelta(value: string) {
   if (typeof value !== "string" || !/^[-]?[0-9]{1,20}$/.test(value)) throw Error("history");
   const n = BigInt(value);
   return n < 0n ? "−" + formatBomx(-n) : formatBomx(n);
 }
-export async function history(n: Network, address: string, network: string, cursor = "") {
-  const base = endpoint(n.explorer).replace(/\/$/, "");
-  async function read(path: string) {
-    const r = await fetch(base + path, { redirect: "error", credentials: "omit", signal: AbortSignal.timeout(12000) });
-    if (!r.ok) throw Error("history");
-    return r.json();
-  }
-  const stats = await read("/api/stats");
-  if (stats.network !== network) throw Error("network");
-  const query = new URLSearchParams({ limit: "15", ...(cursor ? { before: cursor } : {}) });
-  const data = await read("/api/address/" + encodeURIComponent(address) + "?" + query);
+export async function history(n: Network, address: string, cursor = "", limit = 20) {
+  const data = await api(n, "/api/address/" + encodeURIComponent(address), {
+    limit: String(limit),
+    before: cursor,
+  });
   if (!Array.isArray(data.txs) || data.address !== address) throw Error("history");
   for (const row of data.txs) {
     if (!/^[0-9a-f]{96}$/.test(row.txid) || !Number.isSafeInteger(row.height) || row.height < 0) throw Error("history");
@@ -110,5 +102,13 @@ export async function history(n: Network, address: string, network: string, curs
   }
   const transactions: Activity[] = data.txs;
   const last = transactions.at(-1);
-  return { transactions, next_cursor: last && last.height && transactions.length >= 15 ? String(last.height) : null };
+  return {
+    balance: parseDec(data.balance_atoms, "balance", MAX_AMOUNT),
+    pending: parseDec(data.pending_atoms, "pending", MAX_AMOUNT),
+    transactions,
+    next_cursor: last && last.height && transactions.length >= limit ? String(last.height) : null,
+  };
 }
+export const txLink = (n: Network, txid: string) => base(n.web) + "/tx/" + encodeURIComponent(txid);
+export const addressLink = (n: Network, address: string) => base(n.web) + "/address/" + encodeURIComponent(address);
+export const tokenLink = (n: Network, mint: string) => base(n.web) + "/token/" + encodeURIComponent(mint);

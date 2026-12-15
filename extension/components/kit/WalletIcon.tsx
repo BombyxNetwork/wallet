@@ -21,7 +21,22 @@ export type WalletIconName =
   | "receive"
   | "send"
   | "settings"
-  | "success";
+  | "success"
+  | "plus"
+  | "chevron"
+  | "check"
+  | "edit"
+  | "shield"
+  | "globe"
+  | "timer"
+  | "warning"
+  | "code"
+  | "coins"
+  | "users"
+  | "info"
+  | "unlink"
+  | "trash"
+  | "external";
 
 interface WalletIconProps extends Omit<SVGProps<SVGSVGElement>, "children" | "name"> {
   name: WalletIconName;
@@ -141,6 +156,73 @@ function Shape({ name }: { name: WalletIconName }) {
           <circle cx="9" cy="15.5" r="2.5" />
         </>
       );
+    case "plus":
+      return <path d="M12 5v14M5 12h14" />;
+    case "chevron":
+      return <path d="m7 10 5 5 5-5" />;
+    case "check":
+      return <path d="m5.5 12.5 4 4 9-9.5" />;
+    case "edit":
+      return <path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Zm9.5-13.5 4 4" />;
+    case "shield":
+      return (
+        <>
+          <path d="M12 3.5 5 6v5.5c0 4.3 2.9 7.6 7 9 4.1-1.4 7-4.7 7-9V6z" />
+          <path d="m9 12 2.2 2.2L15.5 10" />
+        </>
+      );
+    case "globe":
+      return (
+        <>
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M3.5 12h17M12 3.5c2.4 2.4 3.5 5.3 3.5 8.5s-1.1 6.1-3.5 8.5c-2.4-2.4-3.5-5.3-3.5-8.5S9.6 5.9 12 3.5Z" />
+        </>
+      );
+    case "timer":
+      return (
+        <>
+          <circle cx="12" cy="13" r="7.5" />
+          <path d="M12 9v4l2.5 1.5M9.5 3h5" />
+        </>
+      );
+    case "warning":
+      return (
+        <>
+          <path d="M10.3 4.3 3 17.2A2 2 0 0 0 4.7 20h14.6a2 2 0 0 0 1.7-2.8L13.7 4.3a2 2 0 0 0-3.4 0Z" />
+          <path d="M12 9.5v4M12 16.8v.2" />
+        </>
+      );
+    case "code":
+      return <path d="m8.5 7.5-5 4.5 5 4.5m7-9 5 4.5-5 4.5M13.5 5l-3 14" />;
+    case "coins":
+      return (
+        <>
+          <ellipse cx="9" cy="7" rx="5.5" ry="2.5" />
+          <path d="M3.5 7v4c0 1.4 2.5 2.5 5.5 2.5M3.5 11v4c0 1.4 2.5 2.5 5.5 2.5" />
+          <ellipse cx="15" cy="13" rx="5.5" ry="2.5" />
+          <path d="M9.5 13v4c0 1.4 2.5 2.5 5.5 2.5s5.5-1.1 5.5-2.5v-4" />
+        </>
+      );
+    case "users":
+      return (
+        <>
+          <circle cx="9" cy="8.5" r="3.5" />
+          <path d="M3 19.5c.6-3.2 3-5 6-5s5.4 1.8 6 5M15.5 5.2a3.5 3.5 0 0 1 0 6.6M17.5 14.8c1.8.7 3 2.3 3.5 4.7" />
+        </>
+      );
+    case "info":
+      return (
+        <>
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M12 11v5.5M12 7.8v.2" />
+        </>
+      );
+    case "unlink":
+      return <path d="M9.5 14.5 7.7 16.3a3 3 0 0 1-4.2-4.2l2.6-2.6M14.5 9.5l1.8-1.8a3 3 0 0 1 4.2 4.2l-2.6 2.6M8 3v2.5M3 8h2.5M16 21v-2.5M21 16h-2.5" />;
+    case "trash":
+      return <path d="M4.5 7h15M10 4h4M6.5 7l.9 11.2A2 2 0 0 0 9.4 20h5.2a2 2 0 0 0 2-1.8L17.5 7M10 11v5M14 11v5" />;
+    case "external":
+      return <path d="M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4M13 4h7v7M20 4l-9 9" />;
     case "success":
       return (
         <>

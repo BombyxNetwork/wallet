@@ -93,10 +93,10 @@ export async function open(v: Vault, password: string) {
     k.fill(0);
   }
 }
-export async function unlock(v: Vault, password: string) {
+export async function unlockSeed(v: Vault, password: string) {
   const plain = await open(v, password);
   try {
-    return deriveSigner(plain.subarray(32), "dev");
+    return plain.slice(32);
   } finally {
     plain.fill(0);
   }
@@ -109,3 +109,11 @@ export async function reveal(v: Vault, password: string) {
     plain.fill(0);
   }
 }
+export async function reseal(v: Vault, password: string, next: string) {
+  const words = await reveal(v, password);
+  return { ...(await seal(words, next)), next_index: v.next_index };
+}
+export function signer(seed: Uint8Array, index: number) {
+  return deriveSigner(seed, "dev", 0, index);
+}
+export type Signer = ReturnType<typeof signer>;

@@ -4,6 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bombyx Wallet — Install the browser extension</title>
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Bombyx Wallet">
+<meta property="og:title" content="Bombyx Wallet — Install the browser extension">
+<meta property="og:description" content="Install Bombyx Wallet for Chrome to manage BOMX, receive payments and review signature requests.">
+<meta property="og:url" content="https://wallet.devnet.bombyx.network/">
+<meta property="og:image" content="https://bombyx.network/og/wallet.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Bombyx Wallet">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://bombyx.network/og/wallet.png">
 <meta name="description" content="Install Bombyx Wallet for Chrome to manage BOMX, receive payments and review signature requests.">
 <link rel="icon" href="/icons/android-chrome-192x192.png">
 <style>
@@ -14,10 +25,16 @@ header,footer{padding:24px 0;font-size:14px}
 header{border-bottom:1px solid #eee}
 header a{gap:9px;font-size:19px;font-weight:600;letter-spacing:-.8px;text-decoration:none}
 a{color:inherit;text-underline-offset:4px}
-main{flex:1;margin:80px 0;gap:8%}
+main{flex:1;margin:64px 0;gap:8%}
+.actions,.links{display:flex;align-items:center;gap:18px;flex-wrap:wrap;font-size:14px}
+.actions{margin:30px 0 22px}
+.links{color:#64645f}
+.gallery{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:56px}
+.gallery img{width:100%;display:block;border-radius:14px;height:auto}
+@media(max-width:780px){.gallery{grid-template-columns:1fr}}
 h1{font-size:clamp(54px,7vw,94px);letter-spacing:-.075em;line-height:.98;font-weight:500;margin:0 0 28px}
 p{color:#64645f;max-width:375px}
-.button{display:inline-block;margin-top:16px;font-size:14px;text-decoration:none;background:#151514;color:white;border-radius:32px;padding:14px 22px}
+.button{display:inline-block;font-size:14px;text-decoration:none;background:#151514;color:white;border-radius:32px;padding:14px 22px}
 .button:hover{background:#494438}
 article{width:50%;border-radius:26px;padding:36px;background:#11110f;color:white}
 h2{font-weight:500;margin:0 0 24px;letter-spacing:-1px}
@@ -25,32 +42,40 @@ ol{padding-left:22px;margin-bottom:0}
 li{padding-left:10px;margin-top:20px;color:#c5c5c0}
 li::marker{color:#e0bf88;font:14px monospace}
 code{color:#f1d2a3;overflow-wrap:anywhere;font-size:13px}
-pre{background:#232320;padding:16px;border-radius:12px;white-space:pre-wrap;line-height:1.4}
 strong{color:white;font-weight:500}
 footer{border-top:1px solid #eee;color:#64645f}
 @media(max-width:780px){main{display:block;margin:48px 0}article{width:100%;padding:24px;margin-top:44px}footer,header{font-size:12px}}
 </style>
 </head>
 <body>
-<header><a href="https://bombyx.network"><img alt="" width="34" height="34" src="/icons/android-chrome-192x192.png">Bombyx</a><span>Wallet for Chrome</span></header>
+<header><a href="/?visit=home"><img alt="" width="34" height="34" src="/icons/android-chrome-192x192.png">Bombyx</a><span>Wallet for Chrome</span></header>
 <main>
 <section><h1>Bombyx<br>Wallet</h1>
 <p>Send and receive BOMX, track activity and review every signature in your browser.</p>
-<a class="button" href="/?demo">Preview wallet &nbsp; ↗</a>
+<div class="actions">
+<a class="button" href="/bombyx-wallet-mv3.zip" download>Download for Chrome ↓</a>
+<a href="/?demo">Preview wallet ↗</a>
+</div>
+<div class="links">
+<a href="/?visit=faucet" target="_blank" rel="noreferrer">Get test BOMX ↗</a>
+<a href="/?visit=explorer" target="_blank" rel="noreferrer">View in explorer ↗</a>
+</div>
 </section>
 <article>
-<h2>Install from source</h2>
+<h2>Install in Chrome</h2>
 <ol>
-<li>From the Bombyx repository, build the extension with Node.js 22.13 or later.
-<pre><code>npm --prefix sdk/ts ci
-npm --prefix extension ci
-npm --prefix extension run build</code></pre></li>
-<li>Open <code>chrome://extensions</code> and turn on <strong>Developer mode</strong>.</li>
-<li>Choose <strong>Load unpacked</strong> and select <code>extension/.output/chrome-mv3</code>.</li>
-<li>Pin <strong>Bombyx Wallet</strong>. Create a wallet or import your 24 recovery words in the extension.</li>
+<li>Download the <strong>Bombyx Wallet ZIP</strong> and unzip it into a folder you can keep.</li>
+<li>Open <code>chrome://extensions</code> in Chrome and turn on <strong>Developer mode</strong>.</li>
+<li>Choose <strong>Load unpacked</strong> and select the extracted folder containing <code>manifest.json</code>.</li>
+<li>Pin <strong>Bombyx Wallet</strong>. Create a wallet and save your 24 recovery words offline, or import an existing wallet.</li>
 </ol>
 </article>
 </main>
-<footer><span>Bombyx Network</span><a href="https://docs.bombyx.network">Documentation ↗</a></footer>
+<section class="gallery" aria-label="Wallet screenshots">
+<a href="/store/home.png"><img src="/store/home.png" width="1280" height="800" alt="Check your BOMX balance"></a>
+<a href="/store/receive.png"><img src="/store/receive.png" width="1280" height="800" alt="Receive BOMX using your QR code"></a>
+<a href="/store/review.png"><img src="/store/review.png" width="1280" height="800" alt="Review the recipient, amount and fee"></a>
+</section>
+<footer><span>Bombyx Network</span><a href="/?visit=docs">Documentation ↗</a></footer>
 </body>
 </html>

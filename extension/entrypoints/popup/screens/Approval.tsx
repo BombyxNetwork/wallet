@@ -1,0 +1,294 @@
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Button } from "../../../components/kit/ui";
+import { WalletIcon } from "../../../components/kit/WalletIcon";
+import { useTask, useWallet, notify, errorKey } from "../wallet";
+import { Header, Avatar, Alert, Line, SiteMark, Spinner, bomx, short, hostOf } from "../parts";
+import { quotePayment, quoteCall, submit, describeCall, tokenChanges, callRequest, type Simulation, type Decoded, type TokenChange } from "../../../lib/ops";
+import type { Payment, ContractCall } from "../../../lib/build";
+import { api, type Chain } from "../../../lib/network";
+import { formatUnits, parseMint } from "../../../lib/tokens";
+
+type Prepared =
+  | { kind: "none" }
+  | { kind: "payment"; draft: Payment }
+  | { kind: "call"; draft?: ContractCall; sim: Simulation; decoded: Decoded; changes: (TokenChange & { decimals: number; symbol: string })[] };
+
+export function Approval() {
+  const { t } = useTranslation();
+  const w = useWallet();
+  const r = w.request!;
+  const a = r.action;
+  const [pick, setPick] = useState(w.account?.index ?? 0);
+  const [chain, setChain] = useState<Chain>();
+  const [prep, setPrep] = useState<Prepared>();
+  const [problem, setProblem] = useState("");
+  const { busy, error, run } = useTask();
+  const index = a.method === "connect" ? pick : r.index!;
+  const account = w.accounts.find((x) => x.index === index);
+
+  useEffect(() => {
+    void (async () => {
+      if (a.method === "connect") return setPrep({ kind: "none" });
+      if (!account || account.address !== r.address) throw Error("expired");
+      const c = await w.chainFor();
+      setChain(c);
+      if ("network" in a && a.network && a.network !== c.network) throw Error("network");
+      if (a.method === "signMessage") return setPrep({ kind: "none" });
+      if (a.method === "signTransaction" || a.method === "sendTransaction") {
+        const draft = await w.withSigner((s) => quotePayment(c, s, w.sent, a.to, BigInt(a.amountAtoms)), index);
+        return setPrep({ kind: "payment", draft });
+      }
+      if (a.method !== "signContractCall" && a.method !== "sendContractCall") throw Error("invalid");
+      const req = callRequest(a);
+      const [q, decoded] = await Promise.all([
+        w.withSigner((s) => quoteCall(c, s, w.sent, req, req.fuelLimit), index),
+        describeCall(w.net, a.program, a.data),
+      ]);
+      const raw = await tokenChanges(c.rpc, account.owner, q.sim).catch(() => []);
+      const changes = await Promise.all(
+        raw.map(async (x) => {
+          const [m, info] = await Promise.all([
+            c.rpc.getAccount(x.mint).catch(() => null),
+            api(w.net, "/api/token/" + x.mint).catch(() => null),
+          ]);
+          let decimals = 0;
+          try {
+            decimals = m ? parseMint(m.data_hex).decimals : 0;
+          } catch {}
+          const symbol = typeof info?.metadata?.symbol === "string" ? info.metadata.symbol.replace(/[^\x20-\x7e]/g, "").slice(0, 10) : "";
+          return { ...x, decimals, symbol };
+        }),
+      );
+      setPrep({ kind: "call", draft: q.sim.ok ? q.draft : undefined, sim: q.sim, decoded, changes });
+    })().catch((e) => setProblem(errorKey(e)));
+  }, []);
+
+  async function approve() {
+    if (!(await notify("view"))) throw Error("expired");
+    if (a.method === "connect") {
+      await notify("approve", { address: account!.address, index });
+      return;
+    }
+    const c = chain!;
+    const base = { network: c.network, address: account!.address };
+    if (a.method === "signMessage") {
+      const proof = await w.withSigner((s) => s.signMessage(c.network, r.origin, a.message), index);
+      await notify("approve", { ...proof, ...base, origin: r.origin });
+      return;
+    }
+    if (!prep || prep.kind === "none" || (prep.kind === "call" && !prep.draft)) throw Error("invalid");
+    const d = prep.draft!;
+    const signed = await w.withSigner(
+      (s) => (d.kind === "payment" ? s.signPayment(c.network, d.prepared, d.intent) : s.signCall(c.network, d.prepared, d.intent)),
+      index,
+    );
+    if (a.method === "signTransaction" || a.method === "signContractCall") {
+      await notify("approve", { ...signed, ...base });
+      return;
+    }
+    const label = d.kind === "payment" ? t("activity.out") : (prep.kind === "call" && prep.decoded.instruction) || t("approval.call");
+    const spent = d.kind === "payment" ? d.amount + d.fee : d.deposit + d.fee;
+    await w.remember({
+      txid: signed.txid,
+      network: c.network,
+      rpc: w.net.rpc,
+      address: account!.address,
+      time: Date.now(),
+      status: "unknown",
+      kind: d.kind === "payment" ? "payment" : "call",
+      label: hostOf(r.origin) + " · " + label,
+      amount: "−" + bomx(spent) + " BOMX",
+      outpoints: d.outpoints,
+    });
+    await submit(c, signed);
+    await w.mark(signed.txid, "pending");
+    await notify("approve", { txid: signed.txid, ...base });
+  }
+
+  const titles: Record<string, string> = {
+    connect: "approval.connectTitle",
+    signMessage: "approval.messageTitle",
+    signTransaction: "approval.paymentTitle",
+    sendTransaction: "approval.paymentTitle",
+    signContractCall: "approval.callTitle",
+    sendContractCall: "approval.callTitle",
+  };
+  const actions: Record<string, string> = {
+    connect: "approval.connect",
+    signMessage: "approval.sign",
+    signTransaction: "approval.sign",
+    sendTransaction: "approval.send",
+    signContractCall: "approval.sign",
+    sendContractCall: "approval.confirm",
+  };
+  const blocked = !!problem || !prep || (prep.kind === "call" && !prep.sim.ok);
+  return (
+    <>
+      <Header left={<img className="mark" src="/bombyx.svg" width="26" alt="Bombyx" />} title={t(titles[a.method] ?? "approval.title")} />
+      <main className="body approval">
+        <div className="origin-card">
+          <SiteMark origin={r.origin} size={40} />
+          <div>
+            <strong>{hostOf(r.origin)}</strong>
+            <small>{r.origin}</small>
+          </div>
+        </div>
+        {a.method === "connect" && (
+          <>
+            <p className="lead">{t("approval.connectText")}</p>
+            <div className="field-label">{t("approval.chooseAccount")}</div>
+            <div className="choices accounts" role="radiogroup">
+              {w.accounts.map((x) => (
+                <button key={x.index} role="radio" aria-checked={x.index === pick} onClick={() => setPick(x.index)}>
+                  <Avatar seed={x.owner} size={28} />
+                  <span>
+                    <b>{x.name}</b>
+                    <small>{short(x.address, 9, 6)}</small>
+                  </span>
+                  {x.index === pick && <WalletIcon name="check" size={18} />}
+                </button>
+              ))}
+            </div>
+            <ul className="permits">
+              <li>
+                <WalletIcon name="check" size={16} />
+                {t("approval.permitAddress")}
+              </li>
+              <li>
+                <WalletIcon name="shield" size={16} />
+                {t("approval.permitAsk")}
+              </li>
+            </ul>
+          </>
+        )}
+        {a.method === "signMessage" && (
+          <>
+            <p className="lead">{t("approval.messageText")}</p>
+            <pre className="message" dir="auto">
+              {a.message}
+            </pre>
+          </>
+        )}
+        {prep?.kind === "payment" && (
+          <div className="card">
+            <div className="review-amount small">
+              <strong>{bomx(prep.draft.amount)}</strong>
+              <span>BOMX</span>
+            </div>
+            <div className="addr">
+              <small>{t("send.to")}</small>
+              <code>{prep.draft.destination}</code>
+            </div>
+            <Line label={t("send.fee")}>{bomx(prep.draft.fee)} BOMX</Line>
+            <Line label={t("send.total")} strong>
+              {bomx(prep.draft.amount + prep.draft.fee)} BOMX
+            </Line>
+          </div>
+        )}
+        {prep?.kind === "call" && <CallReview prep={prep} />}
+        {a.method !== "connect" && account && (
+          <div className="from-line">
+            <Avatar seed={account.owner} size={22} />
+            <span>
+              <b>{account.name}</b>
+            </span>
+            <code>{chain?.network ?? "…"}</code>
+          </div>
+        )}
+        {!prep && !problem && (
+          <div className="loading-line">
+            <Spinner /> {t("approval.preparing")}
+          </div>
+        )}
+        {(a.method === "sendTransaction" || a.method === "sendContractCall") && prep && !problem && (
+          <p className="hint">{t("approval.broadcastNote")}</p>
+        )}
+        {problem && <Alert text={t(problem)} />}
+        {error && <Alert text={t(error)} />}
+      </main>
+      <footer className="actions-footer row">
+        <Button kind="secondary" disabled={busy} onClick={() => void notify("reject")}>
+          {t("approval.reject")}
+        </Button>
+        <Button disabled={blocked || busy} onClick={() => void run(approve)} testid="approve">
+          {busy && <Spinner />}
+          {t(actions[a.method] ?? "approval.confirm")}
+        </Button>
+      </footer>
+    </>
+  );
+}
+
+function CallReview({ prep }: { prep: Extract<Prepared, { kind: "call" }> }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const { sim, decoded, draft, changes } = prep;
+  return (
+    <>
+      <div className="card">
+        <Line label={t("approval.program")}>
+          <span className="program">
+            {decoded.name && <b>{decoded.name}</b>}
+            <code title={decoded.program}>{short(decoded.program, 6, 6)}</code>
+          </span>
+        </Line>
+        <Line label={t("approval.instruction")}>{decoded.instruction ? <code>{decoded.instruction}</code> : <span className="muted">{t("approval.unknownInstruction")}</span>}</Line>
+        {decoded.args.map(([k, v]) => (
+          <Line key={k} label={<span className="arg">{k}</span>}>
+            <code title={v}>{v.length > 24 ? short(v, 10, 8) : v}</code>
+          </Line>
+        ))}
+        <button className="disclosure" onClick={() => setOpen(!open)} aria-expanded={open}>
+          {t("approval.details")}
+          <WalletIcon name="chevron" size={14} />
+        </button>
+        {open && (
+          <div className="raw">
+            <small>{t("approval.accounts")}</small>
+            {(draft?.intent.accounts ?? []).map((x, i) => (
+              <code key={i}>
+                {x.writable ? "W " : "R "}
+                {short(x.id, 10, 8)}
+              </code>
+            ))}
+            <small>{t("approval.data")}</small>
+            <code className="data">{draft?.intent.data || "—"}</code>
+          </div>
+        )}
+      </div>
+      <div className={"sim " + (sim.ok ? "ok" : "bad")}>
+        <WalletIcon name={sim.ok ? "success" : "warning"} size={17} />
+        <span>
+          {sim.ok ? t("approval.simOk") : t("approval.simFail")}
+          <small>{sim.ok ? t("approval.fuel", { n: sim.fuel_used.toLocaleString() }) : sim.error}</small>
+        </span>
+      </div>
+      {changes.length > 0 && (
+        <div className="card">
+          <small className="card-title">{t("approval.tokenChanges")}</small>
+          {changes.map((c) => {
+            const d = c.after - c.before;
+            return (
+              <Line key={c.account} label={c.symbol ? <b>{c.symbol}</b> : <code title={c.mint}>{short(c.mint, 6, 4)}</code>}>
+                <b className={d < 0n ? "neg" : "pos"}>
+                  {d < 0n ? "−" : "+"}
+                  {formatUnits(d < 0n ? -d : d, c.decimals)}
+                </b>
+              </Line>
+            );
+          })}
+        </div>
+      )}
+      {draft && (
+        <div className="card">
+          {draft.deposit > 0n && <Line label={t("approval.deposit")}>{bomx(draft.deposit)} BOMX</Line>}
+          <Line label={t("send.fee")}>{bomx(draft.fee)} BOMX</Line>
+          <Line label={t("send.total")} strong>
+            {bomx(draft.deposit + draft.fee)} BOMX
+          </Line>
+        </div>
+      )}
+    </>
+  );
+}

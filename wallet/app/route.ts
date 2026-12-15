@@ -12,12 +12,19 @@ function escapeAttribute(value: string) {
 
 export async function GET(request: Request) {
   const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' };
-  if (!new URL(request.url).searchParams.has('demo')) {
+  const params = new URL(request.url).searchParams;
+  const explorer = new URL(process.env.NEXT_PUBLIC_EXPLORER_URL || 'https://explorer.devnet.bombyx.network').origin;
+  if (!params.has('demo')) {
+    switch (params.get('visit')) {
+      case 'home': return Response.redirect(process.env.NEXT_PUBLIC_HOME_URL || 'https://bombyx.network');
+      case 'docs': return Response.redirect(process.env.NEXT_PUBLIC_DOCS_URL || 'https://docs.bombyx.network');
+      case 'faucet': return Response.redirect(process.env.NEXT_PUBLIC_FAUCET_URL || 'https://faucet.devnet.bombyx.network');
+      case 'explorer': return Response.redirect(explorer);
+    }
     return new Response(await readFile(path.join(process.cwd(), 'public/install.html')), { headers });
   }
   const token = issuePreview(request.headers.get('x-bombyx-ip') || 'local');
   if (!token) return new Response('Preview limit reached. Try again in 15 minutes.', { status: 429, headers });
-  const explorer = new URL(process.env.NEXT_PUBLIC_EXPLORER_URL || 'http://127.0.0.1:3004').origin;
   return new Response(`<!doctype html>
 <html lang="en">
 <head>
@@ -25,6 +32,17 @@ export async function GET(request: Request) {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Extension preview — Bombyx Wallet</title>
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Bombyx Wallet">
+<meta property="og:title" content="Extension preview — Bombyx Wallet">
+<meta property="og:description" content="Try the Bombyx Wallet extension with sample data.">
+<meta property="og:url" content="https://wallet.devnet.bombyx.network/?demo">
+<meta property="og:image" content="https://bombyx.network/og/wallet.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Bombyx Wallet">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://bombyx.network/og/wallet.png">
 <link rel="icon" href="/bombyx.svg">
 <link rel="stylesheet" href="/preview/tokens.css">
 <link rel="stylesheet" href="/preview/popup.css">
