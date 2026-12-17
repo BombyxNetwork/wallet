@@ -1,156 +1,218 @@
 import { createRoot } from 'react-dom/client';
-import { useState, useEffect } from 'react';
-import { useTranslation } from 'react-i18next';
-import { bech32m } from '@scure/base';
-import { formatBomx } from '@bombyx/sdk';
-import '../../extension/lib/i18n';
-import { Frame, Body, Footer, Button, QrBlock } from '../../extension/components/kit/ui';
+import { useEffect, useState } from 'react';
+import i18n from 'i18next';
+import { initReactI18next } from 'react-i18next';
+import { parseAddress, toHex } from '@bombyx/sdk';
+import en from '../../extension/lib/locales/en';
+import { formatUnits, parseUnits } from '../../extension/lib/tokens';
+import { Button } from '../../extension/components/kit/ui';
 import { WalletIcon } from '../../extension/components/kit/WalletIcon';
-import { ThemeButton } from '../../extension/entrypoints/popup/ThemeButton';
-import { WalletHome } from '../../extension/entrypoints/popup/screens/wallet/WalletHome';
+import { Alert, Avatar, Coin, Empty, Group, Header, Row, Spinner, Toggle, TokenMark, short } from '../../extension/entrypoints/popup/parts';
+import { Home } from '../../extension/entrypoints/popup/screens/Home';
+import { Receive } from '../../extension/entrypoints/popup/screens/Receive';
+import { Activity } from '../../extension/entrypoints/popup/screens/Activity';
+import { Accounts } from '../../extension/entrypoints/popup/screens/Accounts';
+import { Asset } from '../../extension/entrypoints/popup/screens/Asset';
+import { ReviewCard } from '../../extension/entrypoints/popup/screens/Send';
+import { Brand } from '../../extension/entrypoints/popup/screens/Gate';
+import { PreviewContext, accountFor, api, sampleRecipient, silk, useTask, useWallet } from './preview-state';
 
-const root = document.getElementById('root');
-const { token, explorer } = root.dataset;
-root.removeAttribute('data-token');
-const short = value => value.slice(0, 9) + '…' + value.slice(-7);
+const translation = { ...en, 'receive.note': 'Sample address only. Do not send funds here.',
+  'errors.expired': 'Preview expired. Reload the page to start again.' };
+i18n.use(initReactI18next).init({ lng: 'en', keySeparator: false, resources: { en: { translation } } });
 
-async function api(path, body) {
-  const response = await fetch('/api/' + path, {
-    method: body ? 'POST' : 'GET',
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(8000),
-  });
-  const result = await response.json();
-  if (response.status === 401) throw Error('Preview expired. Reload this page to start again.');
-  if (!response.ok) throw Error(result.error || 'Could not load the preview.');
-  return result;
-}
-
-function Preview() {
-  const { t } = useTranslation();
-  const [screen, setScreen] = useState('home');
-  const [hidden, hide] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [busy, setBusy] = useState(true);
-  const [error, setError] = useState('');
-  const [account, setAccount] = useState();
-  const [rows, setRows] = useState([]);
+function Send({ asset }) {
+  const { account, balance, tokens, nav } = useWallet();
+  const [mint, setMint] = useState(asset || '');
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
   const [draft, setDraft] = useState();
-  const address = account?.address || '';
-  const home = screen === 'home';
-  const locked = screen === 'lock';
+  const token = tokens.find(item => item.mint === mint);
+  const symbol = token?.symbol || 'BOMX';
+  const decimals = token?.decimals ?? 8;
+  const available = token?.amount ?? balance.available;
+  const fee = 7367n;
+  const max = token ? available : available > fee ? available - fee : 0n;
+  const { busy, run, error } = useTask();
 
-  async function run(task) {
-    setError('');
-    setBusy(true);
-    try { await task(); }
-    catch (err) { setError(err.message); }
-    finally { setBusy(false); }
+  async function review() {
+    if (token) {
+      setDraft({ kind: 'token', quote: {
+        token, amount: units, recipient: to, open: { draft: { deposit: 473000n, fee: 0n } }, estimate: 2075893n,
+      } });
+    } else {
+      const payment = await api('send/prepare', { to, amount: formatUnits(units, 8), fee_atoms: String(fee) });
+      setDraft({ kind: 'bomx', id: payment.id, payment: {
+        destination: payment.to, amount: BigInt(payment.amount.atoms), fee: BigInt(payment.fee.atoms),
+      } });
+    }
   }
-  async function refresh() {
-    const { total, addresses } = await api('balance');
-    const bytes = Uint8Array.from(addresses[0].address.match(/../g), hex => parseInt(hex, 16));
-    const balance = BigInt(total.atoms);
-    setAccount({ address: bech32m.encode('dbx', [0, ...bech32m.toWords(bytes)]), totals: [balance, balance] });
-  }
-  useEffect(() => { void run(refresh); }, []);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  function copy() {
-    navigator.clipboard.writeText(address).then(() => setCopied(true), () => setError('Copy failed.'));
-  }
-  function go(next) {
-    setError('');
-    if (next !== 'review') setDraft(undefined);
-    if (next !== 'send' && next !== 'review') { setAmount(''); setTo(''); }
-    if (next === 'history') void run(async () => setRows((await api('history')).txs));
-    setScreen(next);
-  }
-  const action = (label, task, disabled = false) =>
-    <Footer><Button onClick={() => run(task)} disabled={disabled || busy}>{label}</Button></Footer>;
-  const copyButton = <Button onClick={copy}>{t(copied ? 'copied' : 'copy')}</Button>;
-  return <Frame label={screen}>
-    <header>
-      {home ? <button className="account" disabled={!address} onClick={copy} title={t('copy')}>
-        <img className="mark" src="/bombyx.svg" width="35" alt="" />
-        <span>{t('account')}<small>{copied ? t('copied') : address ? short(address) : '—'}
-          <WalletIcon name={copied ? 'success' : 'copy'} size={14} /></small></span>
-      </button> : locked ? <img className="mark" src="/bombyx.svg" width="35" alt="Bombyx" /> : <>
-        <button className="tool" disabled={busy} onClick={() => go(screen === 'review' ? 'send' : 'home')} aria-label="Back">
-          <WalletIcon name="back" size={21} />
-        </button>
-        <strong>{screen === 'done' ? 'Preview complete' : t(screen)}</strong>
-      </>}
-      <div className="tools">
-        <ThemeButton />
-        {home && <button className="tool" disabled={busy} aria-label={t('lock')} onClick={() => run(async () => {
-          await api('lock', {}); setAccount(undefined); setRows([]); go('lock');
-        })}><WalletIcon name="lock" size={19} /></button>}
+
+  if (draft) return <>
+    <Header title="Review" back={() => setDraft(undefined)} />
+    <main className="body">
+      <ReviewCard draft={draft} symbol={symbol} />
+      <div className="from-line">
+        <Avatar seed={account.owner} size={22} /><span>From <b>{account.name}</b></span><code>{short(account.address, 7, 5)}</code>
       </div>
-    </header>
-    {busy && <div className="progress" role="progressbar" />}
-    <Body key={screen} style={{ overflowY: 'auto', paddingBottom: 12 }}>
-      {error && <p className="alert" role="alert">{error}</p>}
-      {home && <WalletHome busy={busy} totals={account?.totals} network="bombyx-devnet" hidden={hidden}
-        hide={hide} refresh={() => run(refresh)} explorer={explorer} go={go} />}
-      {screen === 'receive' && address && <div className="center">
-        <h2>{t('receive')} BOMX</h2><small>Sample address · Do not send funds</small>
-        <QrBlock value={address} dim={228} /><code>{address}</code>
-      </div>}
-      {screen === 'send' && <>
-        <label>{t('to')}<textarea spellCheck={false} placeholder="dbx1…" value={to} onChange={e => setTo(e.target.value)} /></label>
-        <button className="pair hint" onClick={() => setTo('2b'.repeat(32))}>Use sample recipient</button>
-        <label>{t('amount')}<div className="amount-input"><input inputMode="decimal" placeholder="0.00"
-          value={amount} onChange={e => setAmount(e.target.value)} /><strong>BOMX</strong></div></label>
-        <div className="pair hint"><small>{t('available')}</small><b>{account ? formatBomx(account.totals[1]) : '—'} BOMX</b></div>
-      </>}
-      {screen === 'review' && draft && <div className="bill">
-        <div className="field"><small>{t('to')}</small><code>{draft.to}</code></div>
-        {['amount', 'fee'].map(key => <div key={key} className="pair"><small>{t(key)}</small>
-          <b>{formatBomx(BigInt(draft[key].atoms))} BOMX</b></div>)}
-        <div className="pair total"><small>Total</small><b>{formatBomx(BigInt(draft.amount.atoms) + BigInt(draft.fee.atoms))} BOMX</b></div>
-      </div>}
-      {screen === 'history' && rows.map(row => {
-        const sent = row.delta_bomx.startsWith('-');
-        return <div className={'pair activity ' + (sent ? 'sent' : 'received')} key={row.txid}>
-          <span className="tx-icon"><WalletIcon name={sent ? 'send' : 'receive'} size={19} /></span>
-          <span>{t(sent ? 'sent' : 'received')}<small>{short(row.txid)}</small></span>
-          <b className="tx-value">{sent ? '' : '+'}{row.delta_bomx.replace(/\.?0+$/, '')} BOMX</b>
-        </div>;
-      })}
-      {screen === 'settings' && <div className="options">
-        <button className="pair" onClick={() => go('network')}>{t('network')}<WalletIcon name="network" /></button>
-        <a className="pair" href="/">Install wallet<WalletIcon name="explorer" /></a>
-      </div>}
-      {screen === 'network' && <div className="options">
-        <div className="pair">bombyx-devnet <WalletIcon name="success" /></div>
-        <a className="pair" href="/">Use a custom RPC in the extension <WalletIcon name="explorer" /></a>
-      </div>}
-      {(screen === 'done' || locked) && <div className="empty">
-        <WalletIcon name={locked ? 'lock' : 'success'} size={38} />
-        <h2>{locked ? 'Preview locked' : 'No funds moved'}</h2>
-      </div>}
-    </Body>
-    {locked && action('Unlock preview', async () => { await api('unlock', { password: 'demo' }); go('home'); await refresh(); })}
-    {screen === 'receive' && <Footer>{copyButton}</Footer>}
-    {screen === 'send' && action(t('review'), async () => {
-      setDraft(await api('send/prepare', { to: to.trim(), amount })); go('review');
-    }, !to || !amount)}
-    {screen === 'review' && action('Finish preview', async () => { await api('send/confirm', { id: draft.id }); go('done'); })}
-    {screen === 'done' && action(t('done'), () => go('home'))}
-    {['home', 'history', 'settings'].includes(screen) && <nav>
-      {['home', 'history', 'settings'].map(key => <button key={key} disabled={busy}
-        aria-current={key === screen ? 'page' : undefined} onClick={() => go(key)}>
-        <WalletIcon name={key} size={20} />{t(key)}
-      </button>)}
-    </nav>}
-  </Frame>;
+      {error && <Alert text={translation[error]} />}
+    </main>
+    <footer className="actions-footer row">
+      <Button kind="secondary" disabled={busy} onClick={() => setDraft(undefined)}>Back</Button>
+      <Button disabled={busy} testid="confirm-send" onClick={() => run(async () => {
+        if (draft.id) await api('send/confirm', { id: draft.id });
+        nav.tab({ name: 'done' });
+      })}>Confirm</Button>
+    </footer>
+  </>;
+
+  let recipientError, amountError, units;
+  if (to) {
+    try {
+      if (toHex(parseAddress(to, 'dev')) === account.owner) recipientError = en['send.self'];
+    } catch { recipientError = en['send.badAddress']; }
+  }
+  if (amount) {
+    try {
+      units = parseUnits(amount, decimals);
+      if (units > max) amountError = en['errors.funds'];
+    } catch { amountError = i18n.t('send.badAmount', { decimals }); }
+  }
+  return <>
+    <Header title="Send" back={nav.back} />
+    <main className="body form">
+      <div className="field-label">Asset</div>
+      <div className="asset-select">
+        {token ? <TokenMark mint={mint} symbol={symbol} size={30} /> : <Coin size={30} />}
+        <span>{symbol}<small>Balance: {formatUnits(available, decimals)}</small></span>
+        {tokens.length > 0 && <>
+          <WalletIcon name="chevron" size={16} />
+          <select aria-label="Asset" data-testid="asset-select" value={mint} onChange={e => { setMint(e.target.value); setAmount(''); }}>
+            <option value="">BOMX</option>
+            {tokens.map(t => <option key={t.mint} value={t.mint}>{t.symbol}</option>)}
+          </select>
+        </>}
+      </div>
+      <label>Recipient<textarea rows={2} spellCheck={false} placeholder="dbx1…" data-testid="recipient"
+        value={to} onChange={e => setTo(e.target.value.replace(/\s+/g, ''))} /></label>
+      {recipientError && <small className="field-error">{recipientError}</small>}
+      <button className="text-link" onClick={() => setTo(sampleRecipient)}>Use sample recipient</button>
+      <label>Amount
+        <div className="amount-box">
+          <input inputMode="decimal" placeholder="0" data-testid="amount" value={amount} onChange={e => setAmount(e.target.value)} />
+          <span className="amount-unit">{symbol}</span>
+          <button className="max" onClick={() => setAmount(formatUnits(max, decimals).replace(/,/g, ''))}>Max</button>
+        </div>
+      </label>
+      {amountError && <small className="field-error">{amountError}</small>}
+      {error && <Alert text={translation[error]} />}
+    </main>
+    <footer className="actions-footer">
+      <Button testid="review" disabled={busy || !to || !!recipientError || !units || !!amountError} onClick={() => run(review)}>Review</Button>
+    </footer>
+  </>;
 }
 
-createRoot(root).render(<Preview />);
+function Settings() {
+  const { account, accounts, nav, settings, configure, lock } = useWallet();
+  return <>
+    <Header title="Settings" />
+    <main className="body settings">
+      <div className="settings-account">
+        <Avatar seed={account.owner} size={40} />
+        <span><b>{account.name}</b><small>{short(account.address, 10, 8)}</small></span>
+      </div>
+      <Group title="Wallet">
+        <Row icon="users" label="Accounts" value={accounts.length} onClick={() => nav.go({ name: 'accounts' })} />
+        <Row icon="network" label="Network" value="bombyx-devnet" />
+      </Group>
+      <Group title="Preferences">
+        {['dark', 'hideBalance'].map(key => {
+          const label = en['settings.' + key];
+          return <Row key={key} icon={key === 'dark' ? 'moon' : 'hidden'} label={label}
+            value={<Toggle label={label} on={settings[key]} onChange={v => configure({ ...settings, [key]: v })} />} />;
+        })}
+      </Group>
+      <div className="settings-actions">
+        <Button kind="secondary" onClick={lock}><WalletIcon name="lock" size={17} />Lock wallet</Button>
+      </div>
+    </main>
+  </>;
+}
+
+const tabs = ['home', 'activity', 'settings'];
+
+function Preview() {
+  const [stack, setStack] = useState([{ name: 'home' }]);
+  const [accounts, setAccounts] = useState([]);
+  const [selected, choose] = useState(0);
+  const [balance, setBalance] = useState();
+  const [settings, configure] = useState(() => ({ dark: matchMedia('(prefers-color-scheme: dark)').matches, hideBalance: false }));
+  const { run, busy, error } = useTask();
+  const route = stack.at(-1);
+  const nav = {
+    go: next => setStack([...stack, next]),
+    back: () => setStack(stack.slice(0, -1)),
+    tab: next => setStack([next]),
+  };
+  useEffect(() => { document.documentElement.dataset.theme = settings.dark ? 'dark' : 'light'; }, [settings.dark]);
+  const refresh = () => run(async () => {
+    const { total, addresses } = await api('balance');
+    setAccounts(list => list.length ? list : addresses.map(accountFor));
+    setBalance(BigInt(total.atoms));
+  });
+  useEffect(() => { void refresh(); }, []);
+  const wallet = {
+    accounts, account: accounts[selected], nav, settings, configure, choose,
+    net: { primary: accounts[0]?.address, rpc: 'Sample data' }, chain: { network: 'bombyx-devnet' },
+    sent: [], loading: busy, refresh,
+    balance: { available: selected ? 0n : balance, held: 0n, rewards: 0n },
+    tokens: selected ? [] : [silk],
+    async create() {
+      await api('address/new', {});
+      const { addresses } = await api('addresses');
+      setAccounts([...accounts, accountFor(addresses[1])]);
+      choose(1);
+    },
+    rename(index, name) {
+      setAccounts(accounts.map(a => a.index === index ? { ...a, name: name.trim() } : a));
+    },
+    lock: () => run(async () => { await api('lock', {}); nav.tab({ name: 'lock' }); }),
+  };
+  if (error) return <div className="screen"><Alert text={translation[error]} /><Button onClick={() => location.reload()}>Reload preview</Button></div>;
+  if (!accounts.length) return <div className="screen boot"><Spinner /></div>;
+  if (route.name === 'lock') return <div className="screen gate" data-screen="unlock">
+    <header className="bar" />
+    <main className="gate-body">
+      <Brand compact />
+      <div className="unlock-form">
+        <p className="tagline">Preview locked</p>
+        <Button disabled={busy} onClick={() => run(async () => {
+          await api('unlock', { password: 'demo' });
+          nav.tab({ name: 'home' });
+        })}>Unlock preview</Button>
+      </div>
+    </main>
+  </div>;
+  const views = {
+    home: <Home />, activity: <Activity />, receive: <Receive />, accounts: <Accounts />,
+    asset: <Asset mint={route.mint} />, send: <Send asset={route.asset} />, settings: <Settings />,
+    done: <>
+      <Header title="Send" />
+      <main className="body"><Empty icon="success" title="Preview complete" text="No funds moved." /></main>
+      <footer className="actions-footer"><Button onClick={() => nav.tab({ name: 'home' })}>Done</Button></footer>
+    </>,
+  };
+  return <PreviewContext.Provider value={wallet}>
+    <div className="screen" data-screen={route.name}>
+      {views[route.name]}
+      {tabs.includes(route.name) && <nav className="tabs">
+        {tabs.map(key => <button key={key} aria-current={key === route.name ? 'page' : undefined} onClick={() => nav.tab({ name: key })}>
+          <WalletIcon name={key === 'activity' ? 'history' : key} size={20} />{en['nav.' + key]}
+        </button>)}
+      </nav>}
+    </div>
+  </PreviewContext.Provider>;
+}
+
+createRoot(document.getElementById('root')).render(<Preview />);

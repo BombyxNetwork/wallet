@@ -6,7 +6,7 @@ import { useTask, useWallet } from "../wallet";
 import { Alert, Spinner, SiteMark, hostOf } from "../parts";
 import { languages } from "../../../lib/i18n";
 
-function Brand({ compact }: { compact?: boolean }) {
+export function Brand({ compact }: { compact?: boolean }) {
   return (
     <div className={"brand" + (compact ? " compact" : "")}>
       <div className="emblem">

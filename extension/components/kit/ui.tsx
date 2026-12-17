@@ -323,7 +323,7 @@ export function QrBlock({
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            background: color.bone,
+            background: "#141210",
             borderRadius: "50%",
             padding: 4,
           }}

@@ -51,11 +51,16 @@ body{margin:0;padding:14px 0;min-height:100svh;align-content:center;gap:16px}
 html #root{width:min(375px,100vw);height:min(600px,calc(100svh - 67px))}
 aside{display:flex;justify-content:space-between;width:min(336px,92vw);font-size:12px;color:var(--p2-muted)}
 aside a{text-decoration:underline;text-underline-offset:3px}
+.tx:not([href]){cursor:default;pointer-events:none}
+a.text-link:not([href]){display:none}
+.asset-select{position:relative}
+.asset-select select{position:absolute;inset:0;width:100%;height:100%;opacity:0}
+.asset-select:focus-within{outline:2px solid var(--p2-ink)}
 </style>
 </head>
 <body>
 <div id="root" data-token="${escapeAttribute(token)}" data-explorer="${escapeAttribute(explorer)}"></div>
-<aside>Extension preview · Sample data <a href="/">Install wallet ↗</a></aside>
+<aside>Extension preview · Sample data <a href="https://chromewebstore.google.com/detail/bombyx-wallet/bpaooofancemenbpfpoelajbpoffmgip" target="_blank" rel="noreferrer">Install wallet ↗</a></aside>
 <script src="/preview/preview.js"></script>
 </body>
 </html>`, { headers });

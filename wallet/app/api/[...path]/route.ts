@@ -4,7 +4,19 @@ import type { NextRequest } from 'next/server';
 export const dynamic = 'force-dynamic';
 const sampleOrder = 'a1'.repeat(48);
 const address = '1a'.repeat(32);
+const balance = 1000000000n;
 const amount = (atoms: bigint) => ({ atoms: atoms.toString(), bomx: `${atoms / 100000000n}.${(atoms % 100000000n).toString().padStart(8, '0')}` });
+const transfer = (prefix: string, suffix: string, height: number, delta: bigint) => ({
+  txid: prefix + '0'.repeat(82) + suffix, height, delta_atoms: delta.toString(),
+  delta_bomx: delta < 0n ? '-' + amount(-delta).bomx : amount(delta).bomx,
+});
+const transfers = [
+  transfer('9366c97a', '1dad4d', 1016, -1221035n),
+  transfer('4e859b7f', '83a6ac', 1014, -1221035n),
+  transfer('1d62c59b', '9aaef5', 1013, -1510963n),
+  transfer('64df5d1c', '0b73c2', 1010, -125007367n),
+  transfer('ca8b6032', 'ef1542', 1002, 1000000000n),
+];
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 export async function GET(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   const state=session(req); if(!state) return json({error:'Preview session required'},401);
@@ -12,9 +24,9 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
   const locked = state.locked;
   if (route === 'status') return json({network:'bombyx-devnet',node_reachable:false,node_height:null,locked,watch_only:false});
   if (locked) return json({error:'Wallet locked'},423);
-  if (route === 'balance') return json({total:amount(1284000000n),addresses:[{index:0,address,bomx:'12.84000000',coins:3}]});
+  if (route === 'balance') return json({total:amount(balance),addresses:[{index:0,address,bomx:amount(balance).bomx,coins:3}]});
   if (route === 'addresses') return json({addresses:[{index:0,address},...(state.newAddress ? [{index:1,address:'2b'.repeat(32)}] : [])]});
-  if (route === 'history') return json({available:true,truncated:false,txs:[{txid:'13'.repeat(48),height:1284,delta_bomx:'10.00000000'},{txid:'14'.repeat(48),height:1280,delta_bomx:'-0.16000000'}]});
+  if (route === 'history') return json({available:true,truncated:false,txs:transfers});
   if (route === 'orders') return json({height:1284,orders:[{order_id:sampleOrder,roles:['customer'],terms:{customer:address,provider:'b2'.repeat(32),gateway:'c3'.repeat(32),budget:'100000000'},settled:'0',seq:0,signed:{receipt:null,batch:null}}]});
   if (route === 'bridge/pairings') return json({pairings:state.pairings});
   if (route === 'bridge/pending') return json({pending:state.pending && state.pairings.length ? [{id:'sample-pending',pairing:state.pairings[0],request:{op:'authorize',preview:{order:sampleOrder,seq:1,cumulative:'200000000'}},cost:'200000000',allowance_left:'0',age_secs:10}] : []});
@@ -39,9 +51,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ path: stri
     const value = BigInt(whole)*100000000n+BigInt(frac.padEnd(8,'0'));
     if (body.fee_atoms !== undefined && !/^\d+$/.test(body.fee_atoms)) return json({error:'Invalid fee'},400);
     const fee = BigInt(body.fee_atoms ?? '1000');
-    if (value <= 0n || value + fee > 1284000000n) return json({error:'Amount exceeds the sample spendable balance'},400);
+    if (value <= 0n || value + fee > balance) return json({error:'Amount exceeds the sample spendable balance'},400);
     const id = crypto.randomUUID();state.payment={id,expires:Date.now()+120000};
-    return json({id,to:body.to,amount:amount(value),fee:amount(fee),change:amount(1284000000n-value-fee),change_address:address,inputs:3,inputs_total:amount(1284000000n),size:240,txid:'15'.repeat(48),expires_in_secs:120});
+    return json({id,to:body.to,amount:amount(value),fee:amount(fee),change:amount(balance-value-fee),change_address:address,inputs:3,inputs_total:amount(balance),size:240,txid:'15'.repeat(48),expires_in_secs:120});
   }
   if (route === 'send/confirm') { if (!state.payment || !body.id || state.payment.id !== body.id || state.payment.expires < Date.now()) return json({error:'Preview expired; review again'},404);state.payment=undefined;return json({txid:'15'.repeat(48)}); }
   if (route === `order/${sampleOrder}/authorize/prepare` || ['contract/call/prepare','contract/deploy/prepare'].includes(route)) {

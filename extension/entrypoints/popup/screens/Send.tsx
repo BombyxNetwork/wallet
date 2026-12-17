@@ -229,7 +229,7 @@ export function Send({ asset }: { asset?: string }) {
   );
 }
 
-function ReviewCard({ draft, symbol }: { draft: Draft; symbol: string }) {
+export function ReviewCard({ draft, symbol }: { draft: Draft; symbol: string }) {
   const { t } = useTranslation();
   if (draft.kind === "bomx") {
     const p = draft.payment;
