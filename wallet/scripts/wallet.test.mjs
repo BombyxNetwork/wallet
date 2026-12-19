@@ -33,7 +33,10 @@ test('IDL input encoding uses exact little endian and length prefixes',()=>{
 });
 test('IDL rejects invalid schema, unknown versions, duplicate tags and variable events',()=>{
   assert.equal(fn.parseIdl(JSON.stringify(idl)).instructions[0].tag,3);
-  for(const bad of [{...idl,bombyx_idl:2},{...idl,extra:true},{...idl,instructions:[...idl.instructions,...idl.instructions]},{...idl,events:[{name:'x',topic:'7800000000000000',fields:[{name:'v',type:'bytes(1)'}]}]}]) assert.throws(()=>fn.parseIdl(JSON.stringify(bad)));
+  const v2={...idl,bombyx_idl:2,accounts:[{name:'Vault',tag:86,trailing:true,fields:[{name:'owner',type:'id'},{name:'note',type:'bytes(4)'}]}]};
+  assert.deepEqual(JSON.parse(JSON.stringify(fn.parseIdl(JSON.stringify(v2)).accounts)),v2.accounts);
+  assert.deepEqual(JSON.parse(JSON.stringify(fn.parseIdl(JSON.stringify(idl)).accounts)),[]);
+  for(const bad of [{...idl,bombyx_idl:2},{...idl,bombyx_idl:3},{...idl,accounts:[]},{...v2,accounts:[{...v2.accounts[0],tag:256}]},{...v2,accounts:[v2.accounts[0],v2.accounts[0]]},{...idl,extra:true},{...idl,instructions:[...idl.instructions,...idl.instructions]},{...idl,events:[{name:'x',topic:'7800000000000000',fields:[{name:'v',type:'bytes(1)'}]}]}]) assert.throws(()=>fn.parseIdl(JSON.stringify(bad)));
 });
 
 function walletRuntime() {
