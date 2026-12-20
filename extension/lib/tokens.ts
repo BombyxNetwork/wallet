@@ -1,5 +1,5 @@
 import { fromHex, toHex, utf8, le, readLe, pda, minBalance, parseAddress, type NodeRpc } from "@bombyx/sdk";
-import { api, type Network } from "./network";
+import { api, checkPayee, type Network } from "./network";
 import type { CallRequest } from "./build";
 
 export const HOLDING_LEN = 73;
@@ -99,6 +99,7 @@ export function initAccountData(owner: string) {
 export async function tokenTransfer(rpc: NodeRpc, t: Pick<Token, "mint" | "program">, from: string, recipient: string, amount: bigint) {
   const to = toHex(parseAddress(recipient, "dev"));
   if (to === from) throw Error("amount");
+  await checkPayee(rpc, to, "token");
   const mine = await verifyHolding(rpc, t.program, from, t.mint);
   if (!mine.exists || mine.amount < amount) throw Error("funds");
   const theirs = await verifyHolding(rpc, t.program, to, t.mint);

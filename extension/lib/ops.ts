@@ -1,7 +1,7 @@
-import { parseDec, MAX_AMOUNT, decodeEvent, parseIdl, fromHex, toHex, type Idl, type NodeRpc, type SimulateResult } from "@bombyx/sdk";
+import { parseAddress, parseDec, MAX_AMOUNT, decodeEvent, parseIdl, fromHex, toHex, type Idl, type NodeRpc, type SimulateResult } from "@bombyx/sdk";
 import { contractCall, payment, fitFuel, MAX_FUEL, type CallRequest, type ContractCall, type Payment } from "./build";
 import { spendable, type Sent } from "./keyring";
-import { api, type Chain, type Network } from "./network";
+import { api, checkPayee, type Chain, type Network } from "./network";
 import { parseHolding, tokenTransfer, HOLDING_LEN, type Token } from "./tokens";
 import type { CallInput } from "./provider";
 import type { Signer } from "./vault";
@@ -21,6 +21,7 @@ export function total(list: { amount: string }[]) {
 }
 
 export async function quotePayment(chain: Chain, s: Signer, sent: Sent[], to: string, atoms: bigint): Promise<Payment> {
+  await checkPayee(chain.rpc, toHex(parseAddress(to, "dev")), "bomx");
   const [list, r] = await Promise.all([coins(chain, s, sent), rate(chain)]);
   return payment(s, list, to, atoms, r);
 }

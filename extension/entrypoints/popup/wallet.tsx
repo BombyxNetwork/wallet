@@ -50,11 +50,14 @@ async function cached(n: Network, address: string) {
   } catch {}
 }
 
+export const payeeErrors = ["errors.programPayee", "errors.contractPayee", "errors.tokenProgram"];
+
 export function errorKey(e: unknown) {
   if (e instanceof HttpError && e.status === 429) return "errors.limited";
   const m = e instanceof Error ? e.message : "";
-  const known = ["funds", "wrong", "access", "weak", "invalid", "expired", "network", "amount", "fee", "limit", "simulation", "unknown", "locked", "indexer", "token", "endpoint", "mismatch"];
-  return known.includes(m) ? "errors." + m : "errors.generic";
+  const known = ["funds", "wrong", "access", "weak", "invalid", "expired", "network", "rpc", "amount", "fee", "limit", "simulation", "unknown", "locked", "indexer", "token", "endpoint", "mismatch"];
+  const key = "errors." + m;
+  return known.includes(m) || payeeErrors.includes(key) ? key : "errors.generic";
 }
 
 function useWalletState() {

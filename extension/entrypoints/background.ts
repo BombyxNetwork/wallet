@@ -95,7 +95,7 @@ export default defineBackground(() => {
       if (m.type === "touch") return arm().then(() => true);
       if (m.type === "view") return p.request;
       if (m.type !== "approve") {
-        await end(p);
+        await end(p, undefined, m.type === "reject" && typeof m.result === "string" ? m.result : undefined);
         return true;
       }
       const a = p.request.action;

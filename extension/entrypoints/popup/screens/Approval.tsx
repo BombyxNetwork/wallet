@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../../components/kit/ui";
 import { WalletIcon } from "../../../components/kit/WalletIcon";
-import { useTask, useWallet, notify, errorKey } from "../wallet";
+import { useTask, useWallet, notify, errorKey, payeeErrors } from "../wallet";
 import { Header, Avatar, Alert, Line, SiteMark, Spinner, bomx, short, hostOf } from "../parts";
 import { quotePayment, quoteCall, submit, describeCall, tokenChanges, callRequest, type Simulation, type Decoded, type TokenChange } from "../../../lib/ops";
 import type { Payment, ContractCall } from "../../../lib/build";
@@ -61,7 +61,13 @@ export function Approval() {
         }),
       );
       setPrep({ kind: "call", draft: q.sim.ok ? q.draft : undefined, sim: q.sim, decoded, changes });
-    })().catch((e) => setProblem(errorKey(e)));
+    })().catch((e) => {
+      const key = errorKey(e);
+      setProblem(key);
+      if (a.method !== "signTransaction" && a.method !== "sendTransaction") return;
+      if (payeeErrors.includes(key) || key === "errors.rpc" || key === "errors.limited")
+        void notify("reject", t(key, { lng: "en" }));
+    });
   }, []);
 
   async function approve() {

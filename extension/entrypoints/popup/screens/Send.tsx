@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { parseAddress, toHex } from "@bombyx/sdk";
 import { Button } from "../../../components/kit/ui";
 import { WalletIcon } from "../../../components/kit/WalletIcon";
-import { useTask, useWallet, errorKey } from "../wallet";
+import { useTask, useWallet, errorKey, payeeErrors } from "../wallet";
 import { useNav } from "../App";
 import { Header, Alert, Coin, TokenMark, Line, Spinner, Avatar, bomx, short } from "../parts";
 import { formatUnits, parseUnits, type Token } from "../../../lib/tokens";
@@ -54,7 +54,8 @@ export function Send({ asset }: { asset?: string }) {
   }, [amount, decimals]);
   const available = token ? token.amount : (w.balance?.available ?? 0n);
   const over = units != null && (token || w.balance) !== undefined && units > available;
-  const ready = recipient.ok && units && !over;
+  const blocked = payeeErrors.includes(error);
+  const ready = recipient.ok && !blocked && units && !over;
 
   async function max() {
     if (token) return setAmount(formatUnits(token.amount, token.decimals).replace(/,/g, ""));
@@ -155,7 +156,7 @@ export function Send({ asset }: { asset?: string }) {
       <Header title={t("send.title")} back={nav.back} />
       <main className="body form">
         <div className="field-label">{t("send.asset")}</div>
-        <button className="asset-select" onClick={() => setPicker(!picker)} aria-expanded={picker} data-testid="asset-select">
+        <button className="asset-select" disabled={busy} onClick={() => setPicker(!picker)} aria-expanded={picker} data-testid="asset-select">
           {token ? <TokenMark mint={token.mint} symbol={token.symbol} size={30} /> : <Coin size={30} />}
           <span>
             {symbol}
@@ -172,7 +173,9 @@ export function Send({ asset }: { asset?: string }) {
                 key={x?.mint ?? "bomx"}
                 role="option"
                 aria-selected={(x?.mint ?? "") === mint}
+                disabled={busy}
                 onClick={() => {
+                  setError("");
                   setMint(x?.mint ?? "");
                   setAmount("");
                   setPicker(false);
@@ -188,18 +191,22 @@ export function Send({ asset }: { asset?: string }) {
         <label>
           {t("send.to")}
           <textarea
-            className={recipient.msg ? "invalid" : recipient.ok ? "valid" : ""}
+            className={recipient.msg || blocked ? "invalid" : recipient.ok ? "valid" : ""}
+            disabled={busy}
             rows={2}
             autoCapitalize="off"
             autoCorrect="off"
             spellCheck={false}
             placeholder="dbx1…"
             value={to}
-            onChange={(e) => setTo(e.target.value.replace(/\s+/g, ""))}
+            onChange={(e) => {
+              setError("");
+              setTo(e.target.value.replace(/\s+/g, ""));
+            }}
             data-testid="recipient"
           />
         </label>
-        {recipient.msg && <small className="field-error">{t(recipient.msg)}</small>}
+        {(recipient.msg || blocked) && <small className="field-error">{t(recipient.msg || error)}</small>}
         <label>
           {t("send.amount")}
           <div className={"amount-box" + (units === null || over ? " invalid" : "")}>
@@ -211,13 +218,13 @@ export function Send({ asset }: { asset?: string }) {
               data-testid="amount"
             />
             <span className="amount-unit">{symbol}</span>
-            <button className="max" disabled={busy} onClick={() => void max()}>
+            <button className="max" disabled={busy || blocked} onClick={() => void max()}>
               {t("send.max")}
             </button>
           </div>
         </label>
         {(units === null || over) && <small className="field-error">{t(over ? "errors.funds" : "send.badAmount", { decimals })}</small>}
-        {error && <Alert text={t(error)} />}
+        {error && !blocked && <Alert text={t(error)} />}
       </main>
       <footer className="actions-footer">
         <Button disabled={!ready || busy} onClick={() => void review()} testid="review">

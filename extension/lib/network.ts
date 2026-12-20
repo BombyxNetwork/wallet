@@ -59,12 +59,24 @@ export function rpcClient(n: Network) {
 }
 export async function connect(n: Network) {
   const rpc = rpcClient(n);
-  const info = await rpc.getInfo();
+  const info = await rpc.getInfo().catch((e) => {
+    if (e instanceof HttpError && e.status === 429) throw e;
+    throw Error("rpc");
+  });
   if (n.rpc === defaults.rpc && info.network !== publicNetwork) throw Error("network");
   if (networkOf(info.network) !== "dev" || toHex(chainId(info.network)) !== info.chain_id) throw Error("network");
   return { rpc, network: info.network, height: info.height };
 }
 export type Chain = Awaited<ReturnType<typeof connect>>;
+
+export async function checkPayee(rpc: NodeRpc, id: string, asset: "bomx" | "token") {
+  const account = await rpc.getAccount(id).catch(() => {
+    throw Error("rpc");
+  });
+  if (account === null) return;
+  if (account.executable) throw Error(asset === "bomx" ? "programPayee" : "tokenProgram");
+  if (asset === "bomx") throw Error("contractPayee");
+}
 
 export async function api<T = any>(n: Network, path: string, query: Record<string, string> = {}): Promise<T> {
   const q = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== ""));

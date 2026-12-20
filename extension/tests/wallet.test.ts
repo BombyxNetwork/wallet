@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { recoveryWords } from "@bombyx/sdk/signing";
 import {
+  addressToText,
   chainId,
   checkPayment,
   checkCall,
@@ -17,12 +18,12 @@ import {
   decodeTx,
 } from "@bombyx/sdk";
 import { action, allowed } from "../lib/provider";
-import { endpoint, formatDelta, publicNetwork, normalize, defaults } from "../lib/network";
+import { endpoint, formatDelta, publicNetwork, normalize, defaults, rpcClient } from "../lib/network";
 import { payment, contractCall, fitFuel, MAX_FUEL } from "../lib/build";
 import { seal, reveal, reseal, unlockSeed, signer } from "../lib/vault";
 import { spendable, type Sent } from "../lib/keyring";
-import { holdingId, parseHolding, parseMint, formatUnits, parseUnits, transferData, initAccountData, HOLDING_LEN } from "../lib/tokens";
-import { decodeInstruction } from "../lib/ops";
+import { holdingId, parseHolding, parseMint, formatUnits, parseUnits, transferData, initAccountData, tokenTransfer, HOLDING_LEN } from "../lib/tokens";
+import { decodeInstruction, quotePayment } from "../lib/ops";
 import { resources } from "../lib/i18n";
 
 const brc1 = parseIdl(readFileSync("../sdk/bombyx/chain/contracts/standards/brc1/brc1.idl.json", "utf8"));
@@ -108,6 +109,50 @@ test("vault roundtrip, password change and tampering", async () => {
   await assert.rejects(unlockSeed(moved, pw));
   await assert.rejects(reseal(vault, pw, "short"));
   assert.notEqual(signer(seed, 0).owner, signer(seed, 1).owner);
+});
+
+test("payment and token quotes check the recipient ID before preparing a transfer", async (t) => {
+  const s = signer(randomBytes(64), 0);
+  t.after(() => s.close());
+  const id = "15".repeat(32);
+  const address = addressToText("dev", fromHex(id));
+  const rpc = rpcClient({ ...defaults, rpc: "http://127.0.0.1/" });
+  const chain = { rpc, network: publicNetwork, height: 1 };
+  const token = { program: "16".repeat(32), mint: "17".repeat(32) };
+  const account = { id, owner: token.program, balance: "0", data_hex: "", executable: false };
+  const pay = () => quotePayment(chain, s, [], address, 50000n);
+  const transfer = () => tokenTransfer(rpc, token, s.owner, address, 1n);
+  rpc.getUtxos = async () => coins;
+  rpc.estimateFee = async () => ({ atoms_per_byte: 1, blocks: 6 });
+
+  await t.test("program IDs cannot receive BOMX or tokens", async () => {
+    rpc.getAccount = async (target) => {
+      assert.equal(target, id);
+      return { ...account, executable: true };
+    };
+    await assert.rejects(pay, { message: "programPayee" });
+    await assert.rejects(transfer, { message: "tokenProgram" });
+  });
+  await t.test("contract accounts cannot receive BOMX but can be token owners", async () => {
+    rpc.getAccount = async (target) => {
+      if (target === id) return account;
+      if (target === token.mint) return { ...account, id: target, data_hex: "4d" + "00".repeat(41) };
+      if (target === holdingId(token.program, token.mint, s.owner))
+        return { ...account, id: target, data_hex: "41" + token.mint + s.owner + "0100000000000000" };
+      return null;
+    };
+    await assert.rejects(pay, { message: "contractPayee" });
+    assert.equal((await transfer()).open?.data, initAccountData(id));
+  });
+  await t.test("an ordinary wallet can receive BOMX", async () => {
+    rpc.getAccount = async () => null;
+    assert.equal((await pay()).intent.to, id);
+  });
+  await t.test("failed RPC lookups block both transfers", async () => {
+    rpc.getAccount = async () => { throw Error("offline"); };
+    await assert.rejects(pay, { message: "rpc" });
+    await assert.rejects(transfer, { message: "rpc" });
+  });
 });
 
 test("payments converge on the byte fee and return change to the signer", () => {
