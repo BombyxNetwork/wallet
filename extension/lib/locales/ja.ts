@@ -174,7 +174,7 @@ export default {
   "approval.data": "データ",
   "approval.simOk": "シミュレーション成功",
   "approval.simFail": "この呼び出しは失敗します。",
-  "approval.fuel": "燃料消費量 {{n}}",
+  "approval.gas": "ガス消費量 {{n}}",
   "approval.tokenChanges": "トークン残高の変化",
   "approval.deposit": "保証金",
   "approval.call": "コントラクト呼び出し",

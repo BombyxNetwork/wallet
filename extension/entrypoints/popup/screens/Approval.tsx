@@ -42,7 +42,7 @@ export function Approval() {
       if (a.method !== "signContractCall" && a.method !== "sendContractCall") throw Error("invalid");
       const req = callRequest(a);
       const [q, decoded] = await Promise.all([
-        w.withSigner((s) => quoteCall(c, s, w.sent, req, req.fuelLimit), index),
+        w.withSigner((s) => quoteCall(c, s, w.sent, req, req.gasLimit), index),
         describeCall(w.net, a.program, a.data),
       ]);
       const raw = await tokenChanges(c.rpc, account.owner, q.sim).catch(() => []);
@@ -267,7 +267,7 @@ function CallReview({ prep }: { prep: Extract<Prepared, { kind: "call" }> }) {
         <WalletIcon name={sim.ok ? "success" : "warning"} size={17} />
         <span>
           {sim.ok ? t("approval.simOk") : t("approval.simFail")}
-          <small>{sim.ok ? t("approval.fuel", { n: sim.fuel_used.toLocaleString() }) : sim.error}</small>
+          <small>{sim.ok ? t("approval.gas", { n: sim.gas_used.toLocaleString() }) : sim.error}</small>
         </span>
       </div>
       {changes.length > 0 && (

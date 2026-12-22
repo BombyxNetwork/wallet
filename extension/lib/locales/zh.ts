@@ -174,7 +174,7 @@ export default {
   "approval.data": "数据",
   "approval.simOk": "模拟执行成功",
   "approval.simFail": "此调用会失败",
-  "approval.fuel": "消耗 {{n}} 燃料",
+  "approval.gas": "消耗 {{n}} gas",
   "approval.tokenChanges": "你的代币余额变化",
   "approval.deposit": "押金",
   "approval.call": "合约调用",

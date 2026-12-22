@@ -174,7 +174,7 @@ export default {
   "approval.data": "資料",
   "approval.simOk": "模擬執行成功",
   "approval.simFail": "這次呼叫會失敗",
-  "approval.fuel": "已消耗 {{n}} 單位燃料",
+  "approval.gas": "已消耗 {{n}} gas",
   "approval.tokenChanges": "你的代幣餘額變動",
   "approval.deposit": "押金",
   "approval.call": "合約呼叫",

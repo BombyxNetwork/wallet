@@ -45,6 +45,7 @@ export default defineContentScript({
       accounts: { id: string; writable: boolean }[];
       data: string;
       deposit?: { account: number; amountAtoms: string } | null;
+      gasLimit?: string | null;
       fuelLimit?: string | null;
       network?: string;
     };
@@ -57,7 +58,7 @@ export default defineContentScript({
         accounts: c?.accounts,
         data: c?.data,
         deposit: c?.deposit ?? null,
-        fuelLimit: c?.fuelLimit ?? null,
+        gasLimit: c?.gasLimit ?? c?.fuelLimit ?? null,
         network: c?.network,
       });
     Object.defineProperty(window, "bombyx", {

@@ -1,5 +1,5 @@
 import { parseAddress, parseDec, MAX_AMOUNT, decodeEvent, parseIdl, fromHex, toHex, type Idl, type NodeRpc, type SimulateResult } from "@bombyx/sdk";
-import { contractCall, payment, fitFuel, MAX_FUEL, type CallRequest, type ContractCall, type Payment } from "./build";
+import { contractCall, payment, fitGas, MAX_GAS, type CallRequest, type ContractCall, type Payment } from "./build";
 import { spendable, type Sent } from "./keyring";
 import { api, checkPayee, type Chain, type Network } from "./network";
 import { parseHolding, tokenTransfer, HOLDING_LEN, type Token } from "./tokens";
@@ -26,37 +26,37 @@ export async function quotePayment(chain: Chain, s: Signer, sent: Sent[], to: st
   return payment(s, list, to, atoms, r);
 }
 
-export type Simulation = SimulateResult & { fuel: bigint };
-export async function simulate(rpc: NodeRpc, s: Pick<Signer, "owner">, c: Omit<CallRequest, "fuelLimit">, fuel = MAX_FUEL) {
+export type Simulation = SimulateResult & { gas: bigint };
+export async function simulate(rpc: NodeRpc, s: Pick<Signer, "owner">, c: Omit<CallRequest, "gasLimit">, gas = MAX_GAS) {
   const sim = await rpc.simulateCall({
     program: c.program,
     accounts: c.accounts,
     data_hex: c.data,
-    fuel: Number(fuel),
+    gas: Number(gas),
     ...(c.deposit ? { deposit: { account: c.deposit.account, amount: String(c.deposit.amount) } } : {}),
     signers: [s.owner],
   });
-  return { ...sim, fuel: fitFuel(sim.fuel_used) } as Simulation;
+  return { ...sim, gas: fitGas(sim.gas_used) } as Simulation;
 }
 export async function quoteCall(
   chain: Chain,
   s: Signer,
   sent: Sent[],
-  c: Omit<CallRequest, "fuelLimit">,
-  fuelLimit: bigint | null = null,
+  c: Omit<CallRequest, "gasLimit">,
+  gasLimit: bigint | null = null,
 ): Promise<{ draft: ContractCall; sim: Simulation }> {
-  const sim = await simulate(chain.rpc, s, c, fuelLimit ?? MAX_FUEL);
+  const sim = await simulate(chain.rpc, s, c, gasLimit ?? MAX_GAS);
   if (!sim.ok) return { sim, draft: undefined as never };
   const [list, r] = await Promise.all([coins(chain, s, sent), rate(chain)]);
-  return { sim, draft: contractCall(s, list, { ...c, fuelLimit: fuelLimit ?? sim.fuel }, r) };
+  return { sim, draft: contractCall(s, list, { ...c, gasLimit: gasLimit ?? sim.gas }, r) };
 }
-export function callRequest(a: CallInput): Omit<CallRequest, "fuelLimit"> & { fuelLimit: bigint | null } {
+export function callRequest(a: CallInput): Omit<CallRequest, "gasLimit"> & { gasLimit: bigint | null } {
   return {
     program: a.program,
     accounts: a.accounts,
     data: a.data,
     deposit: a.deposit ? { account: a.deposit.account, amount: BigInt(a.deposit.amountAtoms) } : null,
-    fuelLimit: a.fuelLimit ? BigInt(a.fuelLimit) : null,
+    gasLimit: a.gasLimit ? BigInt(a.gasLimit) : null,
   };
 }
 
@@ -67,7 +67,7 @@ export type TokenQuote = {
   amount: bigint;
   open: { draft: ContractCall; sim: Simulation } | null;
   transfer: { draft: ContractCall; sim: Simulation } | null;
-  request: Omit<CallRequest, "fuelLimit">;
+  request: Omit<CallRequest, "gasLimit">;
   estimate: bigint;
 };
 export async function quoteToken(chain: Chain, s: Signer, sent: Sent[], token: Token, recipient: string, amount: bigint) {
@@ -89,7 +89,7 @@ export async function quoteToken(chain: Chain, s: Signer, sent: Sent[], token: T
   const o = await quoteCall(chain, s, sent, plan.open);
   if (!o.sim.ok) throw Error("simulation");
   const [list, r] = await Promise.all([coins(chain, s, sent), rate(chain)]);
-  const estimate = contractCall(s, list, { ...plan.transfer, fuelLimit: o.sim.fuel }, r).fee;
+  const estimate = contractCall(s, list, { ...plan.transfer, gasLimit: o.sim.gas }, r).fee;
   return { token, to: plan.to, recipient, amount, open: o, transfer: null, request: plan.transfer, estimate } satisfies TokenQuote;
 }
 

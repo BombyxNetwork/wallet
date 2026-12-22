@@ -174,7 +174,7 @@ export default {
   "approval.data": "데이터",
   "approval.simOk": "시뮬레이션 성공",
   "approval.simFail": "이 호출은 실패합니다.",
-  "approval.fuel": "연료 {{n}} 사용",
+  "approval.gas": "가스 {{n}} 사용",
   "approval.tokenChanges": "내 토큰 잔액 변동",
   "approval.deposit": "보증금",
   "approval.call": "컨트랙트 호출",

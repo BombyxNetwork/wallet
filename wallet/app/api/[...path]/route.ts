@@ -64,7 +64,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ path: stri
         return json({error:'Program and account IDs require 64 hexadecimal characters'},400);
       }
     }
-    const preview=route.startsWith('order/') ? {...body,order:sampleOrder,delta:body.cumulative ?? '0',notice:'Sample authorization only'} : {...body,fee:amount(1000n),locked:amount(10000n),program_id:route.includes('/deploy/')?'d4'.repeat(32):undefined,simulation:route.includes('/call/')?{ok:true,fuel_used:1000}:undefined,notice:'Sample only: no signing, simulation or broadcast occurs'};
+    const preview=route.startsWith('order/') ? {...body,order:sampleOrder,delta:body.cumulative ?? '0',notice:'Sample authorization only'} : {...body,fee:amount(1000n),locked:amount(10000n),program_id:route.includes('/deploy/')?'d4'.repeat(32):undefined,simulation:route.includes('/call/')?{ok:true,gas_used:1000}:undefined,notice:'Sample only: no signing, simulation or broadcast occurs'};
     state.action={id,path:route.replace(/prepare$/, 'confirm'),expires:Date.now()+120000,preview};
     return json({id,preview,expires_in_secs:120});
   }

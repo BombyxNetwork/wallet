@@ -19,7 +19,7 @@ import {
 } from "@bombyx/sdk";
 import { action, allowed } from "../lib/provider";
 import { endpoint, formatDelta, publicNetwork, normalize, defaults, rpcClient } from "../lib/network";
-import { payment, contractCall, fitFuel, MAX_FUEL } from "../lib/build";
+import { payment, contractCall, fitGas, MAX_GAS } from "../lib/build";
 import { seal, reveal, reseal, unlockSeed, signer } from "../lib/vault";
 import { spendable, type Sent } from "../lib/keyring";
 import { holdingId, parseHolding, parseMint, formatUnits, parseUnits, transferData, initAccountData, tokenTransfer, HOLDING_LEN } from "../lib/tokens";
@@ -74,7 +74,7 @@ test("origins, messages, payments and calls are validated exactly", () => {
     { ...call, accounts: [{ id: "01".repeat(32), writable: 1 }] },
     { ...call, accounts: Array(32).fill({ id: "01".repeat(32), writable: true }) },
     { ...call, deposit: { account: 1, amountAtoms: "5" } },
-    { ...call, fuelLimit: "1000000001" },
+    { ...call, gasLimit: "1000000001" },
     { ...call, network: "Bombyx Devnet" },
     { method: "export" },
   ])
@@ -82,7 +82,7 @@ test("origins, messages, payments and calls are validated exactly", () => {
   assert.deepEqual(action({ ...call, deposit: { account: 0, amountAtoms: "5" }, network: publicNetwork }), {
     ...call,
     deposit: { account: 0, amountAtoms: "5" },
-    fuelLimit: null,
+    gasLimit: null,
     network: publicNetwork,
   });
   assert.deepEqual(action({ method: "sendTransaction", to, amountAtoms: "5" }), {
@@ -169,7 +169,7 @@ test("payments converge on the byte fee and return change to the signer", () => 
   s.close();
 });
 
-test("contract calls pay fuel, deposit and bytes, then sign", () => {
+test("contract calls pay gas, deposit and bytes, then sign", () => {
   const s = signer(randomBytes(64), 2);
   const req = {
     program: "ab".repeat(32),
@@ -179,7 +179,7 @@ test("contract calls pay fuel, deposit and bytes, then sign", () => {
     ],
     data: initAccountData("55".repeat(32)),
     deposit: { account: 1, amount: minBalance(HOLDING_LEN) },
-    fuelLimit: 40000n,
+    gasLimit: 40000n,
   };
   const draft = contractCall(s, coins, req, 2n);
   const signed = s.signCall("bombyx-devnet", draft.prepared, draft.intent);
@@ -189,11 +189,11 @@ test("contract calls pay fuel, deposit and bytes, then sign", () => {
   assert.equal(draft.fee, 40000n + 2n * BigInt(signed.tx_hex.length / 2));
   assert.equal(checked.changeAddress, s.owner);
   assert.equal(decodeTx(signed.tx_hex).kind, "call");
-  assert.throws(() => contractCall(s, coins, { ...req, fuelLimit: 0n }, 1n));
+  assert.throws(() => contractCall(s, coins, { ...req, gasLimit: 0n }, 1n));
   assert.throws(() => contractCall(s, coins, { ...req, deposit: { account: 2, amount: 1n } }, 1n));
-  assert.throws(() => contractCall(s, coins, { ...req, fuelLimit: 20_000_000n }, 1n), /funds/);
-  assert.equal(fitFuel(1000), 11500n);
-  assert.equal(fitFuel(999_999_999), MAX_FUEL);
+  assert.throws(() => contractCall(s, coins, { ...req, gasLimit: 20_000_000n }, 1n), /funds/);
+  assert.equal(fitGas(1000), 11500n);
+  assert.equal(fitGas(999_999_999), MAX_GAS);
   s.close();
 });
 

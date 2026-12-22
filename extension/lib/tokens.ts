@@ -103,7 +103,7 @@ export async function tokenTransfer(rpc: NodeRpc, t: Pick<Token, "mint" | "progr
   const mine = await verifyHolding(rpc, t.program, from, t.mint);
   if (!mine.exists || mine.amount < amount) throw Error("funds");
   const theirs = await verifyHolding(rpc, t.program, to, t.mint);
-  const transfer: Omit<CallRequest, "fuelLimit"> = {
+  const transfer: Omit<CallRequest, "gasLimit"> = {
     program: t.program,
     accounts: [
       { id: mine.account, writable: true },
@@ -112,7 +112,7 @@ export async function tokenTransfer(rpc: NodeRpc, t: Pick<Token, "mint" | "progr
     data: transferData(amount),
     deposit: null,
   };
-  const open: Omit<CallRequest, "fuelLimit"> | null = theirs.exists
+  const open: Omit<CallRequest, "gasLimit"> | null = theirs.exists
     ? null
     : {
         program: t.program,

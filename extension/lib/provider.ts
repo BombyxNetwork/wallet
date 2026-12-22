@@ -1,12 +1,12 @@
 import { MAX_AMOUNT } from "@bombyx/sdk";
-import { MAX_FUEL, MAX_CALL_ACCOUNTS, MAX_CALL_DATA } from "./build";
+import { MAX_GAS, MAX_CALL_ACCOUNTS, MAX_CALL_DATA } from "./build";
 
 export type CallInput = {
   program: string;
   accounts: { id: string; writable: boolean }[];
   data: string;
   deposit: { account: number; amountAtoms: string } | null;
-  fuelLimit: string | null;
+  gasLimit: string | null;
 };
 export type Action =
   | { method: "connect" | "getAddress" | "getNetwork" | "disconnect" }
@@ -71,8 +71,8 @@ export function action(x: unknown): Action {
       return { method, to, amountAtoms, network: network(x.network) };
   }
   if (method === "signContractCall" || method === "sendContractCall") {
-    only(x, ["method", "program", "accounts", "data", "deposit", "fuelLimit", "network"]);
-    const { program, accounts, data, deposit, fuelLimit } = x;
+    only(x, ["method", "program", "accounts", "data", "deposit", "gasLimit", "network"]);
+    const { program, accounts, data, deposit, gasLimit } = x;
     if (
       hex32(program) &&
       Array.isArray(accounts) &&
@@ -91,7 +91,7 @@ export function action(x: unknown): Action {
           (deposit.account as number) >= 0 &&
           (deposit.account as number) < accounts.length &&
           atoms(deposit.amountAtoms))) &&
-      (fuelLimit === undefined || fuelLimit === null || atoms(fuelLimit, MAX_FUEL))
+      (gasLimit === undefined || gasLimit === null || atoms(gasLimit, MAX_GAS))
     )
       return {
         method,
@@ -99,7 +99,7 @@ export function action(x: unknown): Action {
         accounts: accounts.map((a) => ({ id: a.id as string, writable: a.writable as boolean })),
         data,
         deposit: deposit ? { account: deposit.account as number, amountAtoms: deposit.amountAtoms as string } : null,
-        fuelLimit: (fuelLimit as string | undefined) ?? null,
+        gasLimit: (gasLimit as string | undefined) ?? null,
         network: network(x.network),
       };
   }

@@ -174,7 +174,7 @@ export default {
   "approval.data": "Dados",
   "approval.simOk": "Simulação bem-sucedida",
   "approval.simFail": "Esta chamada falharia",
-  "approval.fuel": "Combustível usado: {{n}}",
+  "approval.gas": "Gas usado: {{n}}",
   "approval.tokenChanges": "Seus saldos de tokens",
   "approval.deposit": "Depósito de garantia",
   "approval.call": "Chamada de contrato",
