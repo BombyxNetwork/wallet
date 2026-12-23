@@ -15,6 +15,7 @@ export const addressLink = () => explorer;
 export const txLink = () => undefined;
 export const tokenLink = () => undefined;
 export const errorKey = error => error.message === 'expired' ? 'errors.expired' : 'errors.generic';
+export const payeeErrors = ["errors.programPayee", "errors.contractPayee", "errors.tokenProgram"];
 export const sampleRecipient = 'dbx1qxzprupr3atkhyc7j74z03wll7r9h06muhw2dfgd69p9rlzuuakaq3ckmff';
 export const silk = {
   symbol: 'SILK', name: 'Silk', amount: 1000_00000000n, decimals: 8,
