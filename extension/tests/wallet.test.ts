@@ -16,10 +16,15 @@ import {
   encodeInstruction,
   minBalance,
   decodeTx,
+  encodeTx,
+  signedInputs,
+  txid,
+  SIG_LEN,
+  type Prepared,
 } from "@bombyx/sdk";
 import { action, allowed } from "../lib/provider";
 import { endpoint, formatDelta, publicNetwork, normalize, defaults, rpcClient } from "../lib/network";
-import { payment, contractCall, fitGas, MAX_GAS } from "../lib/build";
+import { payment, contractCall, sweepAmount, fitGas, MAX_GAS } from "../lib/build";
 import { seal, reveal, reseal, unlockSeed, signer } from "../lib/vault";
 import { spendable, type Sent } from "../lib/keyring";
 import { holdingId, parseHolding, parseMint, formatUnits, parseUnits, transferData, initAccountData, tokenTransfer, HOLDING_LEN } from "../lib/tokens";
@@ -124,6 +129,7 @@ test("payment and token quotes check the recipient ID before preparing a transfe
   const transfer = () => tokenTransfer(rpc, token, s.owner, address, 1n);
   rpc.getUtxos = async () => coins;
   rpc.estimateFee = async () => ({ atoms_per_byte: 1, blocks: 6 });
+  rpc.getPolicy = async () => null;
 
   await t.test("program IDs cannot receive BOMX or tokens", async () => {
     rpc.getAccount = async (target) => {
@@ -146,7 +152,19 @@ test("payment and token quotes check the recipient ID before preparing a transfe
   });
   await t.test("an ordinary wallet can receive BOMX", async () => {
     rpc.getAccount = async () => null;
-    assert.equal((await pay()).intent.to, id);
+    const first = await pay();
+    assert.equal(first.intent.to, id);
+    assert.ok("policy" in signedInputs(decodeTx(first.prepared.tx_hex))[0]!);
+    rpc.getPolicy = async (owner) => {
+      assert.equal(owner, s.owner);
+      return { policy: s.policy, height: 1 };
+    };
+    assert.ok(!("policy" in signedInputs(decodeTx((await pay()).prepared.tx_hex))[0]!));
+  });
+  await t.test("a failed policy lookup blocks payment", async () => {
+    rpc.getAccount = async () => null;
+    rpc.getPolicy = async () => { throw Error("offline"); };
+    await assert.rejects(pay, /offline/);
   });
   await t.test("failed RPC lookups block both transfers", async () => {
     rpc.getAccount = async () => { throw Error("offline"); };
@@ -155,18 +173,74 @@ test("payment and token quotes check the recipient ID before preparing a transfe
   });
 });
 
-test("payments converge on the byte fee and return change to the signer", () => {
+function checkWitnesses(draft: Prepared, signed: Prepared, policy: string, registered: boolean, count: number) {
+  const tx = decodeTx(signed.tx_hex);
+  assert.equal(signed.txid, draft.txid);
+  assert.equal(txid(tx), draft.txid);
+  const inputs = signedInputs(tx);
+  assert.equal(inputs.length, count);
+  const placeholders = signedInputs(decodeTx(draft.tx_hex));
+  const zero = "00".repeat(SIG_LEN);
+  for (const [i, input] of inputs.entries()) {
+    const { txid, index } = coins[i]!;
+    if (!registered && i === 0) {
+      assert.deepEqual(placeholders[i], { txid, index, policy, signature: zero });
+      assert.ok("signature" in input);
+      assert.equal(input.policy, policy);
+      assert.notEqual(input.signature, zero);
+    } else {
+      assert.deepEqual(placeholders[i], { txid, index, sigs: [{ key_index: 0, signature: zero }] });
+      assert.ok(!("policy" in input));
+      assert.equal(input.sigs.length, 1);
+      assert.equal(input.sigs[0]!.key_index, 0);
+      assert.notEqual(input.sigs[0]!.signature, zero);
+    }
+  }
+  return tx;
+}
+
+test("payments pay for one inline witness at most and return change to the signer", (t) => {
   const s = signer(randomBytes(64), 0);
-  const draft = payment(s, coins, "15".repeat(32), 50000n, 3n);
-  const signed = s.signPayment("bombyx-devnet", draft.prepared, draft.intent);
-  assert.equal(checkPayment(signed, draft.intent).changeAddress, s.owner);
-  assert.equal(draft.fee, 3n * BigInt(signed.tx_hex.length / 2));
-  assert.deepEqual(draft.outpoints, ["21".repeat(48) + ":2"]);
-  assert.equal(payment(s, coins, "15".repeat(32), 5000000n, 1n).prepared.spent_hex.length, 2);
-  assert.throws(() => payment(s, coins, s.address, 1n, 1n));
-  assert.throws(() => payment(s, coins, "15".repeat(32), 10000000n, 1n), /funds/);
-  assert.throws(() => payment(s, coins, "15".repeat(32), 50000n, 0n));
-  s.close();
+  t.after(() => s.close());
+  const to = "15".repeat(32);
+  const { txs }: { txs: { name: string; hex: string }[] } = JSON.parse(readFileSync("../chain/vectors/tx.json", "utf8"));
+  const bytes = (name: string) => txs.find((v) => v.name === name)!.hex.length / 2;
+  const saving = bytes("transfer") - bytes("transfer_reference");
+  for (const registered of [false, true]) {
+    const payer = { ...s, registered };
+    for (const [amount, count] of [[50000n, 1], [5000000n, 2]] as const) {
+      const draft = payment(payer, coins, to, amount, 3n);
+      const signed = s.signPayment("bombyx-devnet", draft.prepared, draft.intent);
+      const tx = checkWitnesses(draft.prepared, signed, s.policy, registered, count);
+      assert.equal(tx.kind, "transfer");
+      assert.equal(checkPayment(signed, draft.intent).changeAddress, s.owner);
+      assert.equal(draft.fee, 3n * BigInt(signed.tx_hex.length / 2));
+      const inputs = tx.inputs.map(({ txid, index }) => ({ txid, index, policy: s.policy, signature: "00".repeat(SIG_LEN) }));
+      const inlineBytes = encodeTx({ ...tx, inputs }).length;
+      assert.equal(draft.fee, 3n * BigInt(inlineBytes - saving * (registered ? count : count - 1)));
+      assert.deepEqual(draft.outpoints, coins.slice(0, count).map((c) => c.txid + ":" + c.index));
+    }
+    assert.throws(() => payment(payer, coins, s.address, 1n, 1n));
+    assert.throws(() => payment(payer, coins, to, 10000000n, 1n), /funds/);
+    assert.throws(() => payment(payer, coins, to, 50000n, 0n));
+  }
+});
+
+test("sweeps spend the full balance at the signed byte fee with or without registration", (t) => {
+  const s = signer(randomBytes(64), 0);
+  t.after(() => s.close());
+  const to = "15".repeat(32);
+  for (const registered of [false, true]) {
+    const payer = { ...s, registered };
+    const amount = sweepAmount(payer, coins, to, 2n);
+    const draft = payment(payer, coins, to, amount, 2n);
+    const signed = s.signPayment("bombyx-devnet", draft.prepared, draft.intent);
+    const tx = checkWitnesses(draft.prepared, signed, s.policy, registered, coins.length);
+    assert.equal(tx.kind, "transfer");
+    assert.equal(tx.outputs.length, 1);
+    assert.equal(amount + 2n * BigInt(signed.tx_hex.length / 2), 10000000n);
+    assert.throws(() => payment(payer, coins, to, amount + 1n, 2n), /funds/);
+  }
 });
 
 test("contract calls pay gas, deposit and bytes, then sign", () => {
@@ -179,19 +253,22 @@ test("contract calls pay gas, deposit and bytes, then sign", () => {
     ],
     data: initAccountData("55".repeat(32)),
     deposit: { account: 1, amount: minBalance(HOLDING_LEN) },
-    gasLimit: 40000n,
+    gasLimit: 5000000n,
   };
-  const draft = contractCall(s, coins, req, 2n);
-  const signed = s.signCall("bombyx-devnet", draft.prepared, draft.intent);
-  const checked = checkCall(signed, draft.intent);
-  assert.equal(checked.locked, minBalance(HOLDING_LEN));
-  assert.equal(checked.fee, draft.fee);
-  assert.equal(draft.fee, 40000n + 2n * BigInt(signed.tx_hex.length / 2));
-  assert.equal(checked.changeAddress, s.owner);
-  assert.equal(decodeTx(signed.tx_hex).kind, "call");
-  assert.throws(() => contractCall(s, coins, { ...req, gasLimit: 0n }, 1n));
-  assert.throws(() => contractCall(s, coins, { ...req, deposit: { account: 2, amount: 1n } }, 1n));
-  assert.throws(() => contractCall(s, coins, { ...req, gasLimit: 20_000_000n }, 1n), /funds/);
+  const payer = { ...s, registered: false };
+  for (const registered of [false, true]) {
+    const draft = contractCall({ ...payer, registered }, coins, req, 2n);
+    const signed = s.signCall("bombyx-devnet", draft.prepared, draft.intent);
+    const checked = checkCall(signed, draft.intent);
+    assert.equal(checked.locked, minBalance(HOLDING_LEN));
+    assert.equal(checked.fee, draft.fee);
+    assert.equal(draft.fee, req.gasLimit + 2n * BigInt(signed.tx_hex.length / 2));
+    assert.equal(checked.changeAddress, s.owner);
+    assert.equal(checkWitnesses(draft.prepared, signed, s.policy, registered, 2).kind, "call");
+  }
+  assert.throws(() => contractCall(payer, coins, { ...req, gasLimit: 0n }, 1n));
+  assert.throws(() => contractCall(payer, coins, { ...req, deposit: { account: 2, amount: 1n } }, 1n));
+  assert.throws(() => contractCall(payer, coins, { ...req, gasLimit: 20_000_000n }, 1n), /funds/);
   assert.equal(fitGas(1000), 11500n);
   assert.equal(fitGas(999_999_999), MAX_GAS);
   s.close();

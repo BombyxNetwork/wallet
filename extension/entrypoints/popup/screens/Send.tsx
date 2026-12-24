@@ -7,7 +7,7 @@ import { useTask, useWallet, errorKey, payeeErrors } from "../wallet";
 import { useNav } from "../App";
 import { Header, Alert, Coin, TokenMark, Line, Spinner, Avatar, bomx, short } from "../parts";
 import { formatUnits, parseUnits, type Token } from "../../../lib/tokens";
-import { quotePayment, quoteToken, quoteCall, submit, confirmation, coins, rate, type TokenQuote } from "../../../lib/ops";
+import { quotePayment, quoteToken, quoteCall, submit, confirmation, funding, type TokenQuote } from "../../../lib/ops";
 import { sweepAmount, type Payment, type ContractCall } from "../../../lib/build";
 import { txLink } from "../../../lib/network";
 import type { Sent } from "../../../lib/keyring";
@@ -61,7 +61,10 @@ export function Send({ asset }: { asset?: string }) {
     if (token) return setAmount(formatUnits(token.amount, token.decimals).replace(/,/g, ""));
     await run(async () => {
       const c = w.chain ?? (await w.chainFor());
-      const v = await w.withSigner(async (s) => sweepAmount(s, await coins(c, s, w.sent), recipient.ok ? to.trim() : s.address, await rate(c)));
+      const v = await w.withSigner(async (s) => {
+        const { payer, list, r } = await funding(c, s, w.sent);
+        return sweepAmount(payer, list, recipient.ok ? to.trim() : s.address, r);
+      });
       setAmount(formatUnits(v, 8).replace(/,/g, ""));
     });
   }

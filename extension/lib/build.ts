@@ -18,7 +18,7 @@ import {
   type Prepared,
 } from "@bombyx/sdk";
 
-export type Payer = { owner: string; policy: string };
+export type Payer = { owner: string; policy: string; registered: boolean };
 export const MIN_GAS_PRICE = 1n;
 export const MAX_GAS = 1_000_000_000n;
 export const MAX_CALL_ACCOUNTS = 31;
@@ -31,6 +31,13 @@ const order = (coins: Utxo[]) =>
       y = BigInt(b.amount);
     return x > y ? -1 : x < y ? 1 : a.txid < b.txid ? -1 : a.txid > b.txid ? 1 : a.index - b.index;
   });
+
+function fundingInput(s: Payer, { txid, index }: Utxo, position: number): Input {
+  const signature = "00".repeat(SIG_LEN);
+  return !s.registered && position === 0
+    ? { txid, index, policy: s.policy, signature }
+    : { txid, index, sigs: [{ key_index: 0, signature }] };
+}
 
 export function fund(
   s: Payer,
@@ -54,11 +61,15 @@ export function fund(
       if (total >= want && inputs.length) break;
       total += parseDec(c.amount, "value", MAX_AMOUNT);
       spent.push(pay(s.owner, BigInt(c.amount)));
-      inputs.push({ txid: c.txid, index: c.index, policy: s.policy, signature: "00".repeat(SIG_LEN) });
+      inputs.push(fundingInput(s, c, inputs.length));
     }
     if (total < want || !inputs.length) throw Error("funds");
     const outputs = need.paid ? [pay(need.paid.to, paid)] : [];
-    if (total > want) outputs.push(pay(s.owner, total - want));
+    if (total > want) {
+      if (need.paid && inputs.length === sorted.length && total - paid === rate * BigInt(encodeTx(make(inputs, outputs)).length))
+        return { tx: make(inputs, outputs), spent, total };
+      outputs.push(pay(s.owner, total - want));
+    }
     return { tx: make(inputs, outputs), spent, total };
   };
   let fee = gasFee;
@@ -176,9 +187,9 @@ export function fitGas(used: number) {
 export function sweepAmount(s: Payer, coins: Utxo[], destination: string, rate: bigint) {
   const to = toHex(parseAddress(destination, "dev"));
   let all = 0n;
-  const inputs: Input[] = coins.map((c) => {
+  const inputs = coins.map((c, i) => {
     all += parseDec(c.amount, "value", MAX_AMOUNT);
-    return { txid: c.txid, index: c.index, policy: s.policy, signature: "00".repeat(SIG_LEN) };
+    return fundingInput(s, c, i);
   });
   const fee = rate * BigInt(encodeTx({ kind: "transfer", inputs, outputs: [pay(to, 1n)] }).length);
   if (all <= fee) throw Error("funds");

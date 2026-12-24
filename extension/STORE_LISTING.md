@@ -15,7 +15,7 @@ Post-quantum wallet for Bombyx. Send and receive BOMX and tokens, review contrac
 
 Bombyx Wallet keeps your BOMX and Bombyx tokens in your browser and connects you to apps built on Bombyx.
 
-Create a wallet or restore one with your 24 recovery words. Keys use ML-DSA-87 post-quantum signatures, and the recovery words are encrypted on your device with your password.
+Create a wallet or restore one with your 24 recovery words. Keys use ML-DSA-65 post-quantum signatures, and the recovery words are encrypted on your device with your password.
 
 What you can do:
 • See your BOMX balance, BRC-1 token holdings and recent activity.

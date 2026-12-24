@@ -45,7 +45,7 @@ window.bombyx.on("disconnect", () => location.reload());
 
 ## Keys and storage
 
-The wallet uses `@bombyx/sdk/signing` for recovery words, key derivation and ML-DSA-87 signatures. Account *n* is derived at account 0, index *n*. The keystore is the same version 1 format as the `bombyxd wallet` command line: Argon2id (256 MiB, three passes, one lane) and XChaCha20-Poly1305. Its `next_index` follows the number of accounts, so `bombyxd wallet list` shows the same addresses.
+The wallet uses `@bombyx/sdk/signing` for recovery words, key derivation and ML-DSA-65 signatures. Account *n* is derived at account 0, index *n*. The keystore is the same version 1 format as the `bombyxd wallet` command line: Argon2id (256 MiB, three passes, one lane) and XChaCha20-Poly1305. Its `next_index` follows the number of accounts, so `bombyxd wallet list` shows the same addresses.
 
 Local storage holds the encrypted keystore, account names and addresses, network settings, connected sites and recent transaction references. While the wallet is unlocked, the seed is kept in session storage, which is in memory and cleared when the browser closes or the wallet locks. Coins spent by a submitted transaction are held back from new transfers until it confirms or ten minutes pass.
 

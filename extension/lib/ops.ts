@@ -14,6 +14,11 @@ export async function rate(chain: Chain) {
   const r = parseDec(String(fee.atoms_per_byte), "fee rate", MAX_AMOUNT);
   return r > 0n ? r : 1n;
 }
+export async function funding(chain: Chain, s: Signer, sent: Sent[]) {
+  const [list, r, policy] = await Promise.all([coins(chain, s, sent), rate(chain), chain.rpc.getPolicy(s.owner)]);
+  const payer = { owner: s.owner, policy: s.policy, registered: policy !== null };
+  return { payer, list, r };
+}
 export function total(list: { amount: string }[]) {
   const v = list.reduce((a, c) => a + parseDec(c.amount, "value", MAX_AMOUNT), 0n);
   if (v > MAX_AMOUNT) throw Error("balance");
@@ -22,8 +27,8 @@ export function total(list: { amount: string }[]) {
 
 export async function quotePayment(chain: Chain, s: Signer, sent: Sent[], to: string, atoms: bigint): Promise<Payment> {
   await checkPayee(chain.rpc, toHex(parseAddress(to, "dev")), "bomx");
-  const [list, r] = await Promise.all([coins(chain, s, sent), rate(chain)]);
-  return payment(s, list, to, atoms, r);
+  const { payer, list, r } = await funding(chain, s, sent);
+  return payment(payer, list, to, atoms, r);
 }
 
 export type Simulation = SimulateResult & { gas: bigint };
@@ -47,8 +52,8 @@ export async function quoteCall(
 ): Promise<{ draft: ContractCall; sim: Simulation }> {
   const sim = await simulate(chain.rpc, s, c, gasLimit ?? MAX_GAS);
   if (!sim.ok) return { sim, draft: undefined as never };
-  const [list, r] = await Promise.all([coins(chain, s, sent), rate(chain)]);
-  return { sim, draft: contractCall(s, list, { ...c, gasLimit: gasLimit ?? sim.gas }, r) };
+  const { payer, list, r } = await funding(chain, s, sent);
+  return { sim, draft: contractCall(payer, list, { ...c, gasLimit: gasLimit ?? sim.gas }, r) };
 }
 export function callRequest(a: CallInput): Omit<CallRequest, "gasLimit"> & { gasLimit: bigint | null } {
   return {
@@ -86,11 +91,12 @@ export async function quoteToken(chain: Chain, s: Signer, sent: Sent[], token: T
       estimate: q.draft.fee,
     } satisfies TokenQuote;
   }
-  const o = await quoteCall(chain, s, sent, plan.open);
-  if (!o.sim.ok) throw Error("simulation");
-  const [list, r] = await Promise.all([coins(chain, s, sent), rate(chain)]);
-  const estimate = contractCall(s, list, { ...plan.transfer, gasLimit: o.sim.gas }, r).fee;
-  return { token, to: plan.to, recipient, amount, open: o, transfer: null, request: plan.transfer, estimate } satisfies TokenQuote;
+  const sim = await simulate(chain.rpc, s, plan.open);
+  if (!sim.ok) throw Error("simulation");
+  const { payer, list, r } = await funding(chain, s, sent);
+  const open = { sim, draft: contractCall(payer, list, { ...plan.open, gasLimit: sim.gas }, r) };
+  const estimate = contractCall(payer, list, { ...plan.transfer, gasLimit: sim.gas }, r).fee;
+  return { token, to: plan.to, recipient, amount, open, transfer: null, request: plan.transfer, estimate } satisfies TokenQuote;
 }
 
 export async function submit(chain: Chain, signed: { tx_hex: string; txid: string }) {
