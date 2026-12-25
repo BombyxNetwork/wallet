@@ -10,7 +10,9 @@ const transfer = (prefix: string, suffix: string, height: number, delta: bigint)
   txid: prefix + '0'.repeat(82) + suffix, height, delta_atoms: delta.toString(),
   delta_bomx: delta < 0n ? '-' + amount(-delta).bomx : amount(delta).bomx,
 });
+const timed = { lock: 'timed', address, unlock_height: 1500, value_atoms: '250000000', index: 0 };
 const transfers = [
+  { ...transfer('f73a8e39', '471b1c', 1020, BigInt(timed.value_atoms)), outputs: [timed] },
   transfer('9366c97a', '1dad4d', 1016, -1221035n),
   transfer('4e859b7f', '83a6ac', 1014, -1221035n),
   transfer('1d62c59b', '9aaef5', 1013, -1510963n),
@@ -24,7 +26,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
   const locked = state.locked;
   if (route === 'status') return json({network:'bombyx-devnet',node_reachable:false,node_height:null,locked,watch_only:false});
   if (locked) return json({error:'Wallet locked'},423);
-  if (route === 'balance') return json({total:amount(balance),addresses:[{index:0,address,bomx:amount(balance).bomx,coins:3}]});
+  if (route === 'balance') return json({total:amount(balance),addresses:[{index:0,address,...amount(balance),coins:3}],mining_height:1200,utxos:[timed]});
   if (route === 'addresses') return json({addresses:[{index:0,address},...(state.newAddress ? [{index:1,address:'2b'.repeat(32)}] : [])]});
   if (route === 'history') return json({available:true,truncated:false,txs:transfers});
   if (route === 'orders') return json({height:1284,orders:[{order_id:sampleOrder,roles:['customer'],terms:{customer:address,provider:'b2'.repeat(32),gateway:'c3'.repeat(32),budget:'100000000'},settled:'0',seq:0,signed:{receipt:null,batch:null}}]});

@@ -20,15 +20,18 @@ import {
   signedInputs,
   txid,
   SIG_LEN,
+  SYSTEM_PROGRAMS,
   type Prepared,
 } from "@bombyx/sdk";
 import { action, allowed } from "../lib/provider";
-import { endpoint, formatDelta, publicNetwork, normalize, defaults, rpcClient } from "../lib/network";
+import { endpoint, formatDelta, history, publicNetwork, normalize, defaults, rpcClient } from "../lib/network";
 import { payment, contractCall, sweepAmount, fitGas, MAX_GAS } from "../lib/build";
 import { seal, reveal, reseal, unlockSeed, signer } from "../lib/vault";
-import { spendable, type Sent } from "../lib/keyring";
+import { spendable, ensureAccounts, describe as describeAccount, type Sent, type Account } from "../lib/keyring";
 import { holdingId, parseHolding, parseMint, formatUnits, parseUnits, transferData, initAccountData, tokenTransfer, HOLDING_LEN } from "../lib/tokens";
-import { decodeInstruction, quotePayment } from "../lib/ops";
+import { isPayment, timedOutputs } from "../lib/outputs";
+import { systemProgram } from "../lib/programs";
+import { decodeInstruction, describeCall, quotePayment } from "../lib/ops";
 import { resources } from "../lib/i18n";
 
 const brc1 = parseIdl(readFileSync("../sdk/bombyx/chain/contracts/standards/brc1/brc1.idl.json", "utf8"));
@@ -122,7 +125,7 @@ test("payment and token quotes check the recipient ID before preparing a transfe
   const id = "15".repeat(32);
   const address = addressToText("dev", fromHex(id));
   const rpc = rpcClient({ ...defaults, rpc: "http://127.0.0.1/" });
-  const chain = { rpc, network: publicNetwork, height: 1 };
+  const chain = { rpc, network: publicNetwork, height: 1, miningHeight: 1 };
   const token = { program: "16".repeat(32), mint: "17".repeat(32) };
   const account = { id, owner: token.program, balance: "0", data_hex: "", executable: false };
   const pay = () => quotePayment(chain, s, [], address, 50000n);
@@ -325,4 +328,77 @@ test("signed explorer deltas retain atomic precision", () => {
   assert.equal(formatDelta("-125014734"), "−1.25014734");
   assert.equal(formatDelta("1"), "0.00000001");
   assert.throws(() => formatDelta("1e5"));
+});
+
+test("unlock rederives stored accounts whose address came from an older key scheme", async () => {
+  const store: Record<string, any> = {};
+  const writes: string[][] = [];
+  (globalThis as any).chrome = {
+    storage: {
+      local: {
+        get: async () => ({ ...store }),
+        set: async (v: Record<string, any>) => {
+          writes.push(Object.keys(v));
+          Object.assign(store, v);
+        },
+      },
+    },
+  };
+  const seed = new Uint8Array(randomBytes(64));
+  const vault = { next_index: 2 } as any;
+  const fresh = [describeAccount(seed, 0, "Main"), describeAccount(seed, 1, "Savings")];
+  assert.equal(await ensureAccounts(seed, vault, fresh, () => "x"), fresh);
+  assert.equal(writes.length, 0);
+  const stale: Account[] = [{ ...fresh[0]!, address: "dbx1qold", owner: "00".repeat(32) }, fresh[1]!];
+  const fixed = await ensureAccounts(seed, vault, stale, () => "x");
+  assert.deepEqual(fixed, fresh);
+  assert.deepEqual(store.accounts, fresh);
+  delete (globalThis as any).chrome;
+});
+
+test("timed outputs stay separate from payment funding and pending spends", () => {
+  const locked = { ...coins[0]!, lock: "timed" as const, unlock_height: 90 };
+  const nested = { ...coins[1]!, lock: { kind: "timed" as const, address: "owner", unlock_height: 100 } };
+  const list = [...coins, locked, nested];
+  assert.deepEqual(list.filter(isPayment), coins);
+  assert.deepEqual(spendable(list, []), coins);
+  assert.deepEqual(timedOutputs(list), [
+    { amount: locked.amount, unlockHeight: 90 },
+    { amount: nested.amount, unlockHeight: 100 },
+  ]);
+});
+
+test("activity keeps only unspent timed outputs for the requested address and uses the transaction cursor", async (t) => {
+  const output = { lock: "timed", address: "owner", value_atoms: "9007199254740993", unlock_height: 123 };
+  const row = {
+    txid: coins[0]!.txid, height: 20, delta_atoms: "1", contract: { program_id: SYSTEM_PROGRAMS.airdrop },
+    outputs: [output, { ...output, spent_by: coins[1]!.txid }, { ...output, address: "other" }, { ...output, lock: "pay" }],
+  };
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    const url = new URL(String(input));
+    assert.equal(url.pathname, "/api/transactions");
+    assert.equal(url.searchParams.get("address"), "owner");
+    assert.equal(url.searchParams.get("cursor"), "21-2");
+    return Response.json({ address: "owner", transactions: [row], next_cursor: "20-1" });
+  });
+  const page = await history(defaults, "owner", "21-2");
+  assert.equal(page.next_cursor, "20-1");
+  assert.equal(systemProgram(page.transactions[0]!.program), "System: Airdrop");
+  assert.deepEqual(page.transactions[0]!.timed, [{ amount: output.value_atoms, unlockHeight: 123 }]);
+});
+
+test("approvals identify system programs without an IDL and decode both escrow take amounts", async (t) => {
+  const escrow = JSON.parse(readFileSync("../chain/contracts/standards/escrow/escrow.idl.json", "utf8"));
+  let idl: unknown = null;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ idl }));
+  for (const [key, name] of Object.entries({ brc1: "BRC-1", multisig: "Multisig", escrow: "Escrow", airdrop: "Airdrop", wbomx: "WBOMX" })) {
+    const program = SYSTEM_PROGRAMS[key as keyof typeof SYSTEM_PROGRAMS];
+    assert.equal((await describeCall(defaults, program, "")).name, "System: " + name);
+  }
+  assert.equal(systemProgram("ff".repeat(32)), undefined);
+  idl = escrow;
+  const data = toHex(encodeInstruction(parseIdl(JSON.stringify(escrow)), "take", { give_amount: 5n, want_amount: 8n }));
+  const decoded = await describeCall(defaults, SYSTEM_PROGRAMS.escrow, data);
+  assert.equal(decoded.name, "System: Escrow");
+  assert.deepEqual(decoded.args, [["give_amount", "5"], ["want_amount", "8"]]);
 });

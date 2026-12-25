@@ -1,5 +1,6 @@
 import { parseAddress, parseDec, MAX_AMOUNT, decodeEvent, parseIdl, fromHex, toHex, type Idl, type NodeRpc, type SimulateResult } from "@bombyx/sdk";
 import { contractCall, payment, fitGas, MAX_GAS, type CallRequest, type ContractCall, type Payment } from "./build";
+import { systemProgram } from "./programs";
 import { spendable, type Sent } from "./keyring";
 import { api, checkPayee, type Chain, type Network } from "./network";
 import { parseHolding, tokenTransfer, HOLDING_LEN, type Token } from "./tokens";
@@ -117,12 +118,12 @@ export async function confirmation(chain: Chain, txid: string, ms = 180_000, sto
 
 export type Decoded = { program: string; name: string | null; instruction: string | null; args: [string, string][] };
 export async function describeCall(n: Network, program: string, data: string): Promise<Decoded> {
-  const base: Decoded = { program, name: null, instruction: null, args: [] };
+  const base: Decoded = { program, name: systemProgram(program) ?? null, instruction: null, args: [] };
   try {
     const info = await api(n, "/api/program/" + program, { limit: "1" });
     if (!info?.idl) return base;
     const idl = parseIdl(JSON.stringify(info.idl));
-    return { ...base, name: idl.name, ...decodeInstruction(idl, data) };
+    return { ...base, name: base.name ?? idl.name, ...decodeInstruction(idl, data) };
   } catch {
     return base;
   }

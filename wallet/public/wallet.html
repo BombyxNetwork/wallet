@@ -61,6 +61,7 @@ select,textarea{width:100%;box-sizing:border-box;background:var(--surface,#211f1
         <tbody id="bal-rows"></tbody>
       </table>
       <p class="muted" id="bal-empty" hidden>No spendable coins yet.</p>
+      <div id="bal-timed"></div>
       <div class="msg err" id="bal-msg"></div>
     </section>
 
@@ -148,6 +149,7 @@ select,textarea{width:100%;box-sizing:border-box;background:var(--surface,#211f1
       <form id="call-form" autocomplete="off">
         <label for="call-from-index">Sign as</label><select id="call-from-index"><option value="">Automatic (any address)</option></select>
         <label for="call-program">Program ID (64 hex characters)</label><input id="call-program" required spellcheck="false">
+        <strong id="call-system"></strong>
         <button class="btn" type="button" id="idl-chain-load">Read chain IDL</button><p class="field-help" id="idl-status" aria-live="polite">Enter a program ID to read its chain IDL.</p>
         <label for="idl-file">Load IDL JSON</label><input id="idl-file" type="file" accept=".json,application/json">
         <label for="idl-json">Or paste IDL JSON</label><textarea id="idl-json" spellcheck="false"></textarea>
@@ -189,6 +191,7 @@ select,textarea{width:100%;box-sizing:border-box;background:var(--surface,#211f1
     <section id="operation-review" hidden aria-live="polite">
       <h2>Review prepared action</h2><p class="field-help">Original server response. Verify amounts, parties, sequence and fees before confirming.</p>
       <dl class="review" id="operation-signing" hidden><dt>Sign as</dt><dd id="operation-signers" style="white-space:pre-line"></dd></dl>
+      <strong id="operation-system"></strong>
       <pre class="raw-summary" id="operation-summary"></pre><p id="operation-expiry"></p>
       <div class="row"><button class="btn primary" id="operation-confirm" type="button">Confirm</button><button class="btn" id="operation-cancel" type="button">Cancel</button></div>
     </section>
@@ -417,6 +420,14 @@ select,textarea{width:100%;box-sizing:border-box;background:var(--surface,#211f1
       tr.append(el("td", "muted", r.index), addrCell(r.address), el("td", "num", r.bomx), el("td", "num muted", r.coins));
       rows.append(tr);
     }
+    const timed = $("bal-timed"); clear(timed);
+    for (const output of b.utxos ?? []) {
+      if ((output.lock?.kind ?? output.lock) !== "timed" || output.spent_by) continue;
+      const lock = output.lock === "timed" ? output : output.lock;
+      if (!timed.firstChild) timed.append(el("strong", "", "Timed outputs · Not spendable"));
+      const status = b.mining_height >= lock.unlock_height ? "Unlocked at" : "Locked until";
+      timed.append(el("p", "muted", atomsToBomx(output.value_atoms ?? output.amount) + " BOMX · " + status + " mining height " + lock.unlock_height));
+    }
     $("bal-table").hidden = list.length === 0;
     $("bal-empty").hidden = list.length !== 0;
   }
@@ -535,6 +546,17 @@ select,textarea{width:100%;box-sizing:border-box;background:var(--surface,#211f1
     $("sent").hidden = false;
   });
 
+  const systemPrograms = new Map([
+    ["219e270215571df4e34537b6ac6dbe878d0089864d55dc039de92e6790c89a1b", "System: BRC-1"],
+    ["b0ba78821855e2a0bab52c550de94bc008cf8ba60c4ec098c69d7205ae42c333", "System: Multisig"],
+    ["f13698677daa5b3b9c68d2b0974677648981bbe5a9eb396134d6dea8e3bcae67", "System: Escrow"],
+    ["67eb3bd7f4df4c895801b80e972a850ec65c657372bb7092dffc14bfba77c8c1", "System: Airdrop"],
+    ["35a45e1d124b4799269eb8bada34c0251756758c2158856a4554c85d64ce258d", "System: WBOMX"],
+  ]);
+  function systemProgram(id) {
+    return typeof id === "string" ? systemPrograms.get(id.toLowerCase()) || "" : "";
+  }
+
   // ---- history ----
   async function loadHistory() {
     text($("hist-msg"), "");
@@ -549,6 +571,7 @@ select,textarea{width:100%;box-sizing:border-box;background:var(--surface,#211f1
     for (const t of txs) {
       const tr = el("tr");
       const td = el("td");
+      tr.dataset.system = systemProgram(t.contract?.program_id ?? t.program_id ?? t.program);
       const s = el("span", "mono", middle(t.txid, 12, 8));
       s.title = t.txid;
       const b = el("button", "copy", "copy"); b.type = "button";
@@ -694,6 +717,8 @@ function parseIdl(json ) {
       if(revision!==operationRevision || !unlocked || fatal)return;
       if(!p || typeof p.id!=="string")throw new Error("Missing preparation ID");
       operation={id:p.id,path:path+"/confirm",deadline:Date.now()+Math.min(120,Number.isInteger(p.expires_in_secs)?p.expires_in_secs:120)*1000};
+      const review=p.preview ?? p;
+      text($("operation-system"),systemProgram(review.program ?? review.program_id));
       text($("operation-summary"),rawResponses.get(p));
       $("operation-signing").hidden=!path.startsWith("/api/contract/");
       text($("operation-signers"),Array.isArray(p.signers)&&p.signers.length?p.signers.join("\n"):"Error: server response is missing a non-empty signer list.");
@@ -801,6 +826,7 @@ function parseIdl(json ) {
   }
   async function loadChainIdl(){
     const revision=++idlRevision,program=$("call-program").value.trim().toLowerCase();
+    text($("call-system"),systemProgram(program));
     checkedProgram="";chainIdl=null;resetIdl();text($("idl-source"),"");
     if(!/^[0-9a-f]{64}$/.test(program)){text($("idl-status"),"Program ID must be 64 hexadecimal characters.");return;}
     text($("idl-status"),"Reading chain IDL…");
@@ -965,7 +991,7 @@ function parseIdl(json ) {
   let filter='all';
   function historyList(){const list=$('history-list');list.replaceChildren();let count=0;
     for(const row of $('hist-rows').rows){const id=row.cells[0].querySelector('.mono').title;const delta=row.cells[2].textContent;const outgoing=delta.startsWith('-');if(filter==='sent'&&!outgoing||filter==='received'&&outgoing)continue;count++;
-      const title=outgoing?'Sent':'Received';const height=row.cells[1].textContent;const button=action('',()=>{open('Transaction');body.append(make('span','network-pill',height==='pending'?'Pending':'Included · block '+height),make('div','detail-amount',(outgoing?'':'+')+delta),make('p','detail-caption','BOMX · '+title.toUpperCase()));body.append(receipt([['Transaction',id],['Network',$('s-net').textContent],['Block',height],['Balance change',delta+' BOMX']]));const cb=action('Copy transaction ID',()=>copy(id,cb));body.append(cb);const link=explorer('tx',id);if(link)body.append(link);},'list-item history-item');button.append(make('span','history-icon',outgoing?'↗':'↙'));const text=make('span','list-copy');text.append(make('strong','',title),make('small','mono muted',height==='pending'?'Pending':'Block '+height));button.append(text,make('span','mono '+(outgoing?'':'gain'),(outgoing?'':'+')+delta));list.append(button);
+      const title=row.dataset.system||(outgoing?'Sent':'Received');const height=row.cells[1].textContent;const button=action('',()=>{open('Transaction');body.append(make('span','network-pill',height==='pending'?'Pending':'Included · block '+height),make('div','detail-amount',(outgoing?'':'+')+delta),make('p','detail-caption','BOMX · '+(row.dataset.system||title.toUpperCase())));body.append(receipt([['Transaction',id],['Network',$('s-net').textContent],['Block',height],['Balance change',delta+' BOMX']]));const cb=action('Copy transaction ID',()=>copy(id,cb));body.append(cb);const link=explorer('tx',id);if(link)body.append(link);},'list-item history-item');button.append(make('span','history-icon',outgoing?'↗':'↙'));const text=make('span','list-copy');text.append(make('strong','',title),make('small','mono muted',height==='pending'?'Pending':'Block '+height));button.append(text,make('span','mono '+(outgoing?'':'gain'),(outgoing?'':'+')+delta));list.append(button);
     }$('filter-empty').hidden=count>0||$('hist-rows').rows.length===0;
   }
   new MutationObserver(historyList).observe($('hist-rows'),{childList:true});historyList();

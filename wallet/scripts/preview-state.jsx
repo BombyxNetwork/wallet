@@ -1,5 +1,6 @@
 import { createContext, useContext, useState } from 'react';
-import { addressToText, fromHex } from '@bombyx/sdk';
+import { addressToText, fromHex, SYSTEM_PROGRAMS } from '@bombyx/sdk';
+import { timedOutputs } from '../../extension/lib/outputs';
 import { formatUnits } from '../../extension/lib/tokens';
 
 const root = document.getElementById('root');
@@ -19,7 +20,7 @@ export const payeeErrors = ["errors.programPayee", "errors.contractPayee", "erro
 export const sampleRecipient = 'dbx1qxzprupr3atkhyc7j74z03wll7r9h06muhw2dfgd69p9rlzuuakaq3ckmff';
 export const silk = {
   symbol: 'SILK', name: 'Silk', amount: 1000_00000000n, decimals: 8,
-  mint: '9b9b08' + '0'.repeat(50) + '3a72ec8a', program: 'ced0be' + '0'.repeat(52) + '6145cc',
+  mint: '9b9b08' + '0'.repeat(50) + '3a72ec8a', program: SYSTEM_PROGRAMS.brc1,
 };
 
 export async function api(path, body) {
@@ -45,7 +46,7 @@ export function formatDelta(value) {
 export async function history(net, address) {
   if (address !== net.primary) return { transactions: [] };
   const { txs } = await api('history');
-  return { transactions: txs };
+  return { transactions: txs.map(tx => ({ ...tx, program: tx.contract?.program_id, timed: timedOutputs(tx.outputs ?? []) })) };
 }
 
 export function useTask() {

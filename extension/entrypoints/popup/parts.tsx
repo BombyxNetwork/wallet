@@ -2,10 +2,19 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { taggedHash, utf8, toHex } from "@bombyx/sdk";
 import { WalletIcon, type WalletIconName } from "../../components/kit/WalletIcon";
+import type { TimedOutput } from "../../lib/outputs";
 import { formatUnits } from "../../lib/tokens";
 
 export const short = (v: string, a = 8, b = 6) => (v.length > a + b + 1 ? v.slice(0, a) + "…" + v.slice(-b) : v);
 export const bomx = (atoms: bigint) => formatUnits(atoms, 8);
+
+export function TimedAmounts({ outputs, height, hidden }: { outputs: TimedOutput[]; height?: number; hidden: boolean }) {
+  return outputs.map(({ amount, unlockHeight }, i) => (
+    <small key={i} className="timed-amount">
+      {hidden ? "••••••" : bomx(BigInt(amount))} BOMX · {height != null && height >= unlockHeight ? "Unlocked at" : "Locked until"} mining height {unlockHeight}
+    </small>
+  ));
+}
 
 function hues(seed: string) {
   const h = taggedHash("bombyx/wallet-avatar", utf8(seed));

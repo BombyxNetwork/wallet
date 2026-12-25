@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { Button } from "../../../components/kit/ui";
+import { systemProgram } from "../../../lib/programs";
 import { WalletIcon } from "../../../components/kit/WalletIcon";
 import { useWallet } from "../wallet";
 import { useNav } from "../App";
@@ -21,6 +22,7 @@ export function Asset({ mint }: { mint: string }) {
         </main>
       </>
     );
+  const program = systemProgram(tk.program);
   const symbol = tk.symbol || short(tk.mint, 4, 3);
   return (
     <>
@@ -47,7 +49,10 @@ export function Asset({ mint }: { mint: string }) {
             <CopyButton text={tk.mint} />
           </Line>
           <Line label={t("asset.program")}>
-            <code>{short(tk.program, 8, 6)}</code>
+            <span className="program">
+              {program && <b>{program}</b>}
+              <code>{short(tk.program, 8, 6)}</code>
+            </span>
             <CopyButton text={tk.program} />
           </Line>
           <Line label={t("asset.decimals")}>{tk.decimals}</Line>

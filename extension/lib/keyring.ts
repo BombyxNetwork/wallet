@@ -1,4 +1,5 @@
 import { fromHex, toHex, type Utxo } from "@bombyx/sdk";
+import { isPayment } from "./outputs";
 import { signer, type Vault } from "./vault";
 import { normalize, type Network } from "./network";
 
@@ -62,7 +63,12 @@ export function describe(seedBytes: Uint8Array, index: number, name: string): Ac
   }
 }
 export async function ensureAccounts(seedBytes: Uint8Array, vault: Vault, current: Account[], fallback: (n: number) => string) {
-  if (current.length) return current;
+  if (current.length) {
+    const derived = current.map((a) => describe(seedBytes, a.index, a.name));
+    if (derived.every((d, i) => d.address === current[i]!.address && d.owner === current[i]!.owner)) return current;
+    await local().set({ accounts: derived });
+    return derived;
+  }
   const first = [describe(seedBytes, 0, fallback(1))];
   const { vault: stored = vault } = await local().get("vault");
   await local().set({ accounts: first, selected: 0, vault: { ...stored, next_index: Math.max(stored.next_index, 1) } });
@@ -105,7 +111,7 @@ export function spendable(coins: Utxo[], sent: Sent[], now = Date.now()) {
   const held = new Set(
     sent.filter((x) => x.status !== "confirmed" && now - x.time < HOLD_MS).flatMap((x) => x.outpoints),
   );
-  return coins.filter((c) => !held.has(c.txid + ":" + c.index));
+  return coins.filter((c) => isPayment(c) && !held.has(c.txid + ":" + c.index));
 }
 
 export async function wipe() {

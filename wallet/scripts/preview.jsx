@@ -4,6 +4,7 @@ import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import { parseAddress, toHex } from '@bombyx/sdk';
 import en from '../../extension/lib/locales/en';
+import { timedOutputs } from '../../extension/lib/outputs';
 import { formatUnits, parseUnits } from '../../extension/lib/tokens';
 import { Button } from '../../extension/components/kit/ui';
 import { WalletIcon } from '../../extension/components/kit/WalletIcon';
@@ -157,16 +158,16 @@ function Preview() {
   };
   useEffect(() => { document.documentElement.dataset.theme = settings.dark ? 'dark' : 'light'; }, [settings.dark]);
   const refresh = () => run(async () => {
-    const { total, addresses } = await api('balance');
+    const { total, addresses, utxos, mining_height } = await api('balance');
     setAccounts(list => list.length ? list : addresses.map(accountFor));
-    setBalance(BigInt(total.atoms));
+    setBalance({ available: BigInt(total.atoms), timed: timedOutputs(utxos), miningHeight: mining_height });
   });
   useEffect(() => { void refresh(); }, []);
   const wallet = {
     accounts, account: accounts[selected], nav, settings, configure, choose,
-    net: { primary: accounts[0]?.address, rpc: 'Sample data' }, chain: { network: 'bombyx-devnet' },
+    net: { primary: accounts[0]?.address, rpc: 'Sample data' }, chain: { network: 'bombyx-devnet', miningHeight: balance?.miningHeight },
     sent: [], loading: busy, refresh,
-    balance: { available: selected ? 0n : balance, held: 0n, rewards: 0n },
+    balance: { available: selected ? 0n : balance?.available, held: 0n, rewards: 0n, timed: selected ? [] : balance?.timed },
     tokens: selected ? [] : [silk],
     async create() {
       await api('address/new', {});

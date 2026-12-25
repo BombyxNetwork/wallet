@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { parseAddress, toHex } from "@bombyx/sdk";
 import { Button } from "../../../components/kit/ui";
+import { systemProgram } from "../../../lib/programs";
 import { WalletIcon } from "../../../components/kit/WalletIcon";
 import { useTask, useWallet, errorKey, payeeErrors } from "../wallet";
 import { useNav } from "../App";
@@ -88,7 +89,8 @@ export function Send({ asset }: { asset?: string }) {
     const signed = await w.withSigner((s) =>
       draftTx.kind === "payment" ? s.signPayment(c.network, draftTx.prepared, draftTx.intent) : s.signCall(c.network, draftTx.prepared, draftTx.intent),
     );
-    await w.remember(entry(kind, signed.txid, draftTx.outpoints, label, amt));
+    const program = draftTx.kind === "call" && systemProgram(draftTx.intent.program);
+    await w.remember(entry(kind, signed.txid, draftTx.outpoints, program ? program + " · " + label : label, amt));
     await submit(c, signed);
     await w.mark(signed.txid, "pending");
     return signed.txid;
@@ -265,6 +267,7 @@ export function ReviewCard({ draft, symbol }: { draft: Draft; symbol: string }) 
     );
   }
   const q = draft.quote;
+  const program = systemProgram(q.token.program);
   const bomxCost = (q.open ? q.open.draft.deposit + q.open.draft.fee : 0n) + (q.transfer ? q.transfer.draft.fee : q.estimate);
   return (
     <div className="review">
@@ -281,6 +284,7 @@ export function ReviewCard({ draft, symbol }: { draft: Draft; symbol: string }) 
         <Line label={t("send.token")}>
           <code title={q.token.mint}>{short(q.token.mint, 6, 6)}</code>
         </Line>
+        {program && <Line label={t("asset.program")}>{program}</Line>}
         {q.open && (
           <Line label={t("send.accountDeposit")}>{bomx(q.open.draft.deposit)} BOMX</Line>
         )}

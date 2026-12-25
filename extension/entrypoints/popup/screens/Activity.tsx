@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { systemProgram } from "../../../lib/programs";
 import { WalletIcon } from "../../../components/kit/WalletIcon";
 import { Button } from "../../../components/kit/ui";
 import { useTask, useWallet } from "../wallet";
-import { Header, Empty, Alert, short } from "../parts";
+import { Header, Empty, Alert, TimedAmounts, short } from "../parts";
 import { history, txLink, formatDelta, type Activity as Row } from "../../../lib/network";
 
 function ago(t: (k: string, o: { n: number }) => string, time: number) {
@@ -80,8 +81,9 @@ export function Activity() {
                 <WalletIcon name={dir === "in" ? "receive" : dir === "out" ? "send" : "code"} size={18} />
               </span>
               <span className="tx-main">
-                {t("activity." + dir)}
+                {systemProgram(x.program) ?? t("activity." + dir)}
                 <small>{short(x.txid, 8, 6)}</small>
+                <TimedAmounts outputs={x.timed} height={w.chain?.miningHeight} hidden={w.settings.hideBalance} />
               </span>
               <span className="tx-value">
                 <b>

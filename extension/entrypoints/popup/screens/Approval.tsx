@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../../components/kit/ui";
+import { systemProgram } from "../../../lib/programs";
 import { WalletIcon } from "../../../components/kit/WalletIcon";
 import { useTask, useWallet, notify, errorKey, payeeErrors } from "../wallet";
 import { Header, Avatar, Alert, Line, SiteMark, Spinner, bomx, short, hostOf } from "../parts";
@@ -103,7 +104,7 @@ export function Approval() {
       time: Date.now(),
       status: "unknown",
       kind: d.kind === "payment" ? "payment" : "call",
-      label: hostOf(r.origin) + " · " + label,
+      label: [hostOf(r.origin), prep.kind === "call" && systemProgram(prep.decoded.program), label].filter(Boolean).join(" · "),
       amount: "−" + bomx(spent) + " BOMX",
       outpoints: d.outpoints,
     });

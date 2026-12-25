@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { WalletIcon } from "../../../components/kit/WalletIcon";
 import { useWallet } from "../wallet";
 import { useNav } from "../App";
-import { Avatar, Coin, TokenMark, Header, bomx, short, useCopy, Spinner } from "../parts";
+import { Avatar, Coin, TimedAmounts, TokenMark, Header, bomx, short, useCopy, Spinner } from "../parts";
 import { addressLink, isDefault } from "../../../lib/network";
 import { formatUnits } from "../../../lib/tokens";
 
@@ -139,6 +139,12 @@ export function Home() {
             </span>
             <b>{total === undefined ? <span className="skeleton" /> : mask(bomx(total))}</b>
           </button>
+          {!!b?.timed.length && (
+            <div className="card">
+              <b>Recent timed outputs · Not spendable</b>
+              <TimedAmounts outputs={b.timed} height={w.chain?.miningHeight} hidden={hidden} />
+            </div>
+          )}
           {w.tokens?.map((tk) => (
             <button key={tk.mint + tk.program} className="asset-row" onClick={() => nav.go({ name: "asset", mint: tk.mint })} data-testid={"asset-" + tk.mint}>
               <TokenMark mint={tk.mint} symbol={tk.symbol} />

@@ -531,6 +531,12 @@ pre {
   align-items: center;
   gap: 4px;
 }
+.timed-amount, .tx-main .timed-amount {
+  display: block;
+  margin-top: 6px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
 .tx-value {
   text-align: right;
   flex: none;

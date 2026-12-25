@@ -16,7 +16,7 @@ function runtime(){
     elements.set(id,item);return item;
   }
   const ctx=vm.createContext({TextEncoder,Date,console,location:{hash:'',pathname:'/',search:''},history:{replaceState(){}},sessionStorage:{getItem:()=> 'test-only',setItem(){},removeItem(){}},window:{addEventListener(){}},document:{getElementById:element,querySelectorAll:()=>[],createElement:()=>element(Symbol())},setInterval:()=>1,clearInterval(){},setTimeout(){},navigator:{},fetch:()=>{throw new Error('Unexpected fetch');}});
-  vm.runInContext(source.slice(0,source.indexOf('  // ---- boot ----'))+'\n globalThis.runtime={loadChainIdl,readIdl,loadContractAddresses,unlockContracts:()=>{unlocked=true;currentTab="contracts";},getIdl:()=>contractIdl,getChecked:()=>checkedProgram};\n})();',ctx);
+  vm.runInContext(source.slice(0,source.indexOf('  // ---- boot ----'))+'\n globalThis.runtime={loadBalance,loadHistory,prepareOperation,loadChainIdl,readIdl,loadContractAddresses,unlockContracts:()=>{unlocked=true;currentTab="contracts";},getIdl:()=>contractIdl,getChecked:()=>checkedProgram};\n})();',ctx);
   element('call-program').value=program;
   element('idl-instruction').value='0';
   return {ctx,element,...ctx.runtime};
@@ -132,4 +132,33 @@ test('Next faucet configuration takes precedence over embedded browser settings'
   assert.equal(ctx.url(),'https://configured.example/');
   config.dataset.deployment='embedded';assert.equal(ctx.url(),'http://127.0.0.1:3008');
   ctx.localStorage.getItem=()=> 'http://127.0.0.1:4008';assert.equal(ctx.url(),'http://127.0.0.1:4008');
+});
+
+test('timed outputs stay separate from the server spendable total', async()=>{
+  const r=runtime();
+  const timed={lock:'timed',value_atoms:'250000000',unlock_height:50};
+  r.ctx.fetch=async()=>response({total:{atoms:'100000000'},mining_height:49,utxos:[timed,{...timed,spent_by:'tx'}, {...timed,lock:'pay'}]});
+  await r.loadBalance();
+  assert.equal(r.element('bal-total').textContent,'1.00000000');
+  assert.deepEqual(r.element('bal-timed').children.map(x=>x.textContent),['Timed outputs · Not spendable','2.50000000 BOMX · Locked until mining height 50']);
+  r.ctx.fetch=async()=>response({total:{atoms:'100000000'}});
+  await r.loadBalance();
+  assert.equal(r.element('bal-timed').children.length,0);
+});
+
+test('contract entry, review and history use the program ID and keep the raw response',async()=>{
+  const r=runtime();r.unlockContracts();
+  const program='f13698677daa5b3b9c68d2b0974677648981bbe5a9eb396134d6dea8e3bcae67';
+  r.element('call-program').value=program.toUpperCase();
+  r.ctx.fetch=async()=>response({idl:null});
+  await r.loadChainIdl();
+  assert.equal(r.element('call-system').textContent,'System: Escrow');
+  const prepared={id:'prepared',program,signers:['signer']};
+  r.ctx.fetch=async()=>response(prepared);
+  await r.prepareOperation('/api/contract/call',{program},r.element('call-btn'));
+  assert.equal(r.element('operation-system').textContent,'System: Escrow');
+  assert.equal(r.element('operation-summary').textContent,JSON.stringify(prepared));
+  r.ctx.fetch=async()=>response({txs:[{txid:'ff'.repeat(48),contract:{program_id:program}}]});
+  await r.loadHistory();
+  assert.equal(r.element('hist-rows').children[0].dataset.system,'System: Escrow');
 });

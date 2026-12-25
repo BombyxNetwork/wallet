@@ -23,14 +23,15 @@ import {
   type Sent,
 } from "../../lib/keyring";
 import { unlockSeed, reseal, reveal, signer, type Signer, type Vault } from "../../lib/vault";
-import { connect, api, defaults, origins, rpcClient, type Chain, type Network } from "../../lib/network";
+import { connect, api, history, defaults, origins, rpcClient, type Chain, type Network } from "../../lib/network";
+import { isPayment, timedOutputs, type TimedOutput } from "../../lib/outputs";
 import { total } from "../../lib/ops";
 import { holdings, type Token } from "../../lib/tokens";
 import type { Approval } from "../../lib/provider";
 import { parseDec, MAX_AMOUNT } from "@bombyx/sdk";
 
 export type Phase = "boot" | "welcome" | "locked" | "ready" | "expired";
-export type Balance = { available: bigint; held: bigint; rewards: bigint };
+export type Balance = { available: bigint; held: bigint; rewards: bigint; timed: TimedOutput[] };
 export const token = location.hash.slice(1);
 export const notify = (type: string, result?: unknown) => chrome.runtime.sendMessage({ type, token, result });
 
@@ -44,7 +45,7 @@ async function cached(n: Network, address: string) {
   if (typeof raw !== "string") return;
   try {
     const v = JSON.parse(raw);
-    const b: Balance = { available: BigInt(v.b.available), held: BigInt(v.b.held), rewards: BigInt(v.b.rewards) };
+    const b: Balance = { available: BigInt(v.b.available), held: BigInt(v.b.held), rewards: BigInt(v.b.rewards), timed: v.b.timed ?? [] };
     const tokens: Token[] = v.tokens.map((x: Token & { amount: string }) => ({ ...x, amount: BigInt(x.amount) }));
     return { b, tokens };
   } catch {}
@@ -189,18 +190,30 @@ function useWalletState() {
         throw e;
       });
       const listed = holdings(n, rpc, a.owner).catch(() => null);
-      const [c, all, rewards, current] = await Promise.all([
+      const [c, all, summary, current] = await Promise.all([
         verified,
         rpc.getUtxos(a.owner),
         api(n, "/api/address/" + a.address, { limit: "1" })
-          .then((r) => parseDec(r.pending_atoms, "pending", MAX_AMOUNT))
-          .catch(() => 0n),
+          .then((r) => ({
+            rewards: parseDec(r.pending_atoms, "pending", MAX_AMOUNT),
+            balance: parseDec(r.balance_atoms, "balance", MAX_AMOUNT),
+          }))
+          .catch(() => null),
         load().then((d) => d.sent),
       ]);
       if (g !== generation.current || !c) return;
       const available = total(spendable(all, current));
-      const next = { available, held: total(all) - available, rewards };
+      const payments = total(all.filter(isPayment));
+      let next = { available, held: payments - available, rewards: summary?.rewards ?? 0n, timed: timedOutputs(all) };
       setBalance(next);
+      if (summary && summary.balance > payments && !next.timed.length) {
+        const page = await history(n, a.address, "", 100).catch(() => null);
+        if (g !== generation.current) return;
+        if (page) {
+          next = { ...next, timed: page.transactions.flatMap((tx) => tx.timed) };
+          setBalance(next);
+        }
+      }
       const list = await listed;
       if (g !== generation.current) return;
       setTokens(list ?? []);

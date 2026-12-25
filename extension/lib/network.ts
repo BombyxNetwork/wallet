@@ -1,4 +1,5 @@
-import { formatBomx, NodeRpc, HttpError, chainId, networkOf, toHex, parseDec, MAX_AMOUNT } from "@bombyx/sdk";
+import { formatBomx, NodeRpc, HttpError, chainId, networkOf, toHex, type ExplorerTx } from "@bombyx/sdk";
+import { timedOutputs, type TimedOutput } from "./outputs";
 
 export type Network = { rpc: string; api: string; web: string };
 export const defaults: Network = {
@@ -65,7 +66,7 @@ export async function connect(n: Network) {
   });
   if (n.rpc === defaults.rpc && info.network !== publicNetwork) throw Error("network");
   if (networkOf(info.network) !== "dev" || toHex(chainId(info.network)) !== info.chain_id) throw Error("network");
-  return { rpc, network: info.network, height: info.height };
+  return { rpc, network: info.network, height: info.height, miningHeight: info.mining_height };
 }
 export type Chain = Awaited<ReturnType<typeof connect>>;
 
@@ -96,30 +97,27 @@ export async function indexer(n: Network, network: string) {
   return stats as { height: number; indexed_height: number; network: string };
 }
 
-export type Activity = { txid: string; delta_atoms: string; height: number };
+export type Activity = { txid: string; delta_atoms: string; height: number; program?: string; timed: TimedOutput[] };
 export function formatDelta(value: string) {
   if (typeof value !== "string" || !/^[-]?[0-9]{1,20}$/.test(value)) throw Error("history");
   const n = BigInt(value);
   return n < 0n ? "−" + formatBomx(-n) : formatBomx(n);
 }
 export async function history(n: Network, address: string, cursor = "", limit = 20) {
-  const data = await api(n, "/api/address/" + encodeURIComponent(address), {
-    limit: String(limit),
-    before: cursor,
-  });
-  if (!Array.isArray(data.txs) || data.address !== address) throw Error("history");
-  for (const row of data.txs) {
+  const data = await api(n, "/api/transactions", { address, cursor, limit: String(limit) });
+  if (!Array.isArray(data.transactions) || data.address !== address) throw Error("history");
+  const transactions: Activity[] = data.transactions.map((row: ExplorerTx & { height: number; delta_atoms: string }) => {
     if (!/^[0-9a-f]{96}$/.test(row.txid) || !Number.isSafeInteger(row.height) || row.height < 0) throw Error("history");
     formatDelta(row.delta_atoms);
-  }
-  const transactions: Activity[] = data.txs;
-  const last = transactions.at(-1);
-  return {
-    balance: parseDec(data.balance_atoms, "balance", MAX_AMOUNT),
-    pending: parseDec(data.pending_atoms, "pending", MAX_AMOUNT),
-    transactions,
-    next_cursor: last && last.height && transactions.length >= limit ? String(last.height) : null,
-  };
+    return {
+      txid: row.txid,
+      height: row.height,
+      delta_atoms: row.delta_atoms,
+      program: row.contract?.program_id,
+      timed: timedOutputs(row.outputs, address),
+    };
+  });
+  return { transactions, next_cursor: data.next_cursor as string | null };
 }
 export const txLink = (n: Network, txid: string) => base(n.web) + "/tx/" + encodeURIComponent(txid);
 export const addressLink = (n: Network, address: string) => base(n.web) + "/address/" + encodeURIComponent(address);
