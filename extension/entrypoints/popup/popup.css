@@ -11,7 +11,7 @@ body {
   place-items: center;
   min-height: 100vh;
   font: 14px/1.4 var(--p2-font);
-  letter-spacing: -0.016em;
+  letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   color: var(--p2-ink);
@@ -72,13 +72,15 @@ ul {
 h1 {
   font-weight: 590;
   font-size: 32px;
-  letter-spacing: -0.06em;
-  line-height: 1.1;
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+  text-wrap: balance;
 }
 h2 {
   font-size: 17px;
   font-weight: 600;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
 }
 p,
 small {
@@ -91,7 +93,8 @@ small {
 }
 p {
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.55;
+  text-wrap: pretty;
 }
 b,
 strong {
@@ -100,7 +103,7 @@ strong {
 code,
 pre {
   font: 12.5px/1.55 var(--p2-font-mono);
-  letter-spacing: -0.02em;
+  letter-spacing: normal;
   direction: ltr;
   unicode-bidi: isolate;
   overflow-wrap: anywhere;
@@ -163,11 +166,15 @@ pre {
   justify-content: flex-end;
 }
 .bar-title {
-  font-size: 15.5px;
+  font-size: 16px;
   font-weight: 600;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.02em;
   text-align: center;
-  white-space: nowrap;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+:is(body, h1, h2, .bar-title):lang(zh) {
+  letter-spacing: normal;
 }
 .tool {
   display: grid;
@@ -324,6 +331,7 @@ pre {
   background: var(--glass);
 }
 .balance {
+  container-type: inline-size;
   display: flex;
   justify-content: center;
   align-items: baseline;
@@ -334,7 +342,7 @@ pre {
 }
 .balance strong {
   font-weight: 570;
-  letter-spacing: -0.055em;
+  letter-spacing: -0.035em;
   white-space: nowrap;
 }
 .balance > span {
@@ -369,12 +377,13 @@ pre {
   display: block;
   margin-top: 2px;
   font: 550 12.5px var(--p2-font-mono);
+  overflow-wrap: anywhere;
 }
 
 .quick {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  margin: 18px -4px 14px;
+  margin: 18px -4px 20px;
 }
 .quick-action {
   display: flex;
@@ -450,6 +459,8 @@ pre {
 }
 .asset-row b {
   font: 560 13.5px var(--p2-font-mono);
+  max-width: 65%;
+  overflow-wrap: anywhere;
   text-align: right;
 }
 .assets-note {
@@ -489,8 +500,9 @@ pre {
 
 .tx {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 6px 12px;
   padding: 13px 2px;
   border-bottom: 1px solid var(--p2-divider);
   font-size: 13.5px;
@@ -521,8 +533,9 @@ pre {
   background: #3a2e17;
 }
 .tx-main {
-  flex: 1;
+  flex: 1 0 104px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .tx-main small {
   font: 11px var(--p2-font-mono);
@@ -539,8 +552,10 @@ pre {
 }
 .tx-value {
   text-align: right;
+  overflow-wrap: anywhere;
   flex: none;
-  max-width: 55%;
+  margin-left: auto;
+  max-width: 100%;
 }
 .tx-value b {
   font: 560 13px var(--p2-font-mono);
@@ -639,12 +654,12 @@ pre {
 }
 
 .group {
-  margin-top: 18px;
+  margin-top: 22px;
 }
 .group h3 {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.045em;
   text-transform: uppercase;
   color: var(--p2-muted);
   margin: 0 4px 7px;
@@ -1043,6 +1058,7 @@ input[type="checkbox"] {
   padding: 6px 0;
   background: none;
   font: 560 22px/1.2 var(--p2-font);
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.03em;
 }
 .amount-unit {
@@ -1109,6 +1125,7 @@ input[type="checkbox"] {
   font-family: var(--p2-font-mono);
   font-size: 12.5px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .line-value .tool {
   width: 26px;
@@ -1146,9 +1163,13 @@ input[type="checkbox"] {
   gap: 6px;
   padding: 8px 0 4px;
 }
-.review-amount strong {
-  font: 570 32px/1.1 var(--p2-font);
-  letter-spacing: -0.05em;
+.review-amount strong,
+.asset-hero strong {
+  font: 570 30px/1.2 var(--p2-font);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.035em;
+  overflow-wrap: anywhere;
+  text-align: center;
   margin-top: 6px;
 }
 .review-amount span {
@@ -1157,6 +1178,7 @@ input[type="checkbox"] {
 }
 .review-amount.small {
   flex-direction: row;
+  flex-wrap: wrap;
   justify-content: center;
   align-items: baseline;
   padding: 2px 0 12px;
@@ -1263,11 +1285,6 @@ input[type="checkbox"] {
   align-items: center;
   gap: 6px;
   padding: 14px 0 20px;
-}
-.asset-hero strong {
-  font: 570 30px/1.15 var(--p2-font);
-  letter-spacing: -0.05em;
-  margin-top: 8px;
 }
 .asset-hero span {
   color: var(--p2-muted);
@@ -1521,7 +1538,7 @@ input[type="checkbox"] {
 
 .words {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
   gap: 6px;
   margin: 14px 0;
 }

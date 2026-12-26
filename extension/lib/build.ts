@@ -59,8 +59,11 @@ export function fund(
     let total = 0n;
     for (const c of sorted) {
       if (total >= want && inputs.length) break;
-      total += parseDec(c.amount, "value", MAX_AMOUNT);
-      spent.push(pay(s.owner, BigInt(c.amount)));
+      const value = parseDec(c.amount, "value", MAX_AMOUNT);
+      total += value;
+      spent.push(c.unlock === undefined
+        ? pay(s.owner, value)
+        : { value: c.amount, lock: { type: "timed", address: s.owner, unlock: String(c.unlock) } });
       inputs.push(fundingInput(s, c, inputs.length));
     }
     if (total < want || !inputs.length) throw Error("funds");

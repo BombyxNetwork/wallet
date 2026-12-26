@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 import { recoveryWords } from "@bombyx/sdk/signing";
 import {
   addressToText,
@@ -15,8 +16,11 @@ import {
   parseIdl,
   encodeInstruction,
   minBalance,
+  decodeOutput,
+  encodeOutput,
   decodeTx,
   encodeTx,
+  sighash,
   signedInputs,
   txid,
   SIG_LEN,
@@ -130,7 +134,11 @@ test("payment and token quotes check the recipient ID before preparing a transfe
   const account = { id, owner: token.program, balance: "0", data_hex: "", executable: false };
   const pay = () => quotePayment(chain, s, [], address, 50000n);
   const transfer = () => tokenTransfer(rpc, token, s.owner, address, 1n);
-  rpc.getUtxos = async () => coins;
+  rpc.getUtxos = async (owner, opts) => {
+    assert.equal(owner, s.owner);
+    assert.deepEqual(opts, { timed: true });
+    return coins;
+  };
   rpc.estimateFee = async () => ({ atoms_per_byte: 1, blocks: 6 });
   rpc.getPolicy = async () => null;
 
@@ -229,6 +237,59 @@ test("payments pay for one inline witness at most and return change to the signe
   }
 });
 
+test("payments and contract calls preserve mixed pay and timed locks in signing order", (t) => {
+  const s = signer(randomBytes(64), 2);
+  t.after(() => s.close());
+  const to = "15".repeat(32);
+  const req = { program: "ab".repeat(32), accounts: [], data: "", deposit: null, gasLimit: 5000000n };
+  for (const registered of [false, true]) {
+    const payer = { ...s, registered };
+    const unlock = registered ? 0 : 123;
+    const mixed = [{ ...coins[1]!, unlock }, coins[0]!];
+    const pay = payment(payer, mixed, to, 5000000n, 2n);
+    const call = contractCall(payer, mixed, req, 2n);
+    assert.equal(pay.fee, payment(payer, coins, to, 5000000n, 2n).fee);
+    assert.equal(call.fee, contractCall(payer, coins, req, 2n).fee);
+    for (const draft of [pay, call]) {
+      assert.deepEqual(draft.prepared.spent_hex.map(decodeOutput), [
+        { value: coins[0]!.amount, lock: { type: "pay", address: s.owner } },
+        { value: coins[1]!.amount, lock: { type: "timed", address: s.owner, unlock: String(unlock) } },
+      ]);
+      const signed = draft.kind === "payment"
+        ? s.signPayment(publicNetwork, draft.prepared, draft.intent)
+        : s.signCall(publicNetwork, draft.prepared, draft.intent);
+      assert.deepEqual(signed.spent_hex, draft.prepared.spent_hex);
+      const tx = checkWitnesses(draft.prepared, signed, s.policy, registered, 2);
+      const spent = signed.spent_hex.map(decodeOutput);
+      for (const [i, input] of signedInputs(tx).entries()) {
+        const signature = "signature" in input ? input.signature : input.sigs[0]!.signature;
+        const hash = sighash(chainId(publicNetwork), tx, spent, i);
+        assert.ok(ml_dsa65.verify(fromHex(signature), hash, fromHex(s.policy).subarray(2), { context: utf8("bombyx/v1/ml-dsa-65") }));
+      }
+    }
+  }
+});
+
+test("timed spends enforce intent, ownership, network, unique inputs and signer lifetime", () => {
+  const s = signer(randomBytes(64), 1);
+  const to = "15".repeat(32);
+  const mixed = [{ ...coins[0]!, unlock: 1 }, coins[1]!];
+  const payer = { ...s, registered: true };
+  const { prepared, intent } = payment(payer, mixed, to, 5000000n, 2n);
+  const sign = () => s.signPayment(publicNetwork, prepared, intent);
+  assert.throws(() => s.signPayment("bombyx-mainnet", prepared, intent));
+  assert.throws(() => s.signPayment(publicNetwork, prepared, { ...intent, amount: 1n }));
+  assert.throws(() => s.signPayment(publicNetwork, prepared, { ...intent, maxFee: intent.maxFee - 1n }));
+  const other = toHex(encodeOutput({ value: coins[0]!.amount, lock: { type: "timed", address: to, unlock: "1" } }));
+  assert.throws(() => s.signPayment(publicNetwork, { ...prepared, spent_hex: [other, prepared.spent_hex[1]!] }, intent));
+  const wrongChange = payment({ ...payer, owner: "13".repeat(32) }, mixed, to, intent.amount, 2n);
+  assert.throws(() => s.signPayment(publicNetwork, { ...wrongChange.prepared, spent_hex: prepared.spent_hex }, intent));
+  const duplicate = payment(payer, [mixed[0]!, mixed[0]!], to, intent.amount, 2n);
+  assert.throws(() => s.signPayment(publicNetwork, duplicate.prepared, intent));
+  s.close();
+  assert.throws(sign);
+});
+
 test("sweeps spend the full balance at the signed byte fee with or without registration", (t) => {
   const s = signer(randomBytes(64), 0);
   t.after(() => s.close());
@@ -322,6 +383,9 @@ test("coins spent by unconfirmed transactions are held back for ten minutes", ()
   assert.equal(spendable(coins, [entry("pending", now - 1000)], now).length, 1);
   assert.equal(spendable(coins, [entry("pending", now - 11 * 60_000)], now).length, 2);
   assert.equal(spendable(coins, [entry("confirmed", now)], now).length, 2);
+  const due = { ...coins[0]!, unlock: 1 };
+  assert.deepEqual(spendable([due], [entry("pending", now)], now), []);
+  assert.deepEqual(spendable([due], [entry("confirmed", now)], now), [due]);
 });
 
 test("signed explorer deltas retain atomic precision", () => {
@@ -356,12 +420,13 @@ test("unlock rederives stored accounts whose address came from an older key sche
   delete (globalThis as any).chrome;
 });
 
-test("timed outputs stay separate from payment funding and pending spends", () => {
+test("due RPC outputs fund payments while explorer locks stay separate", () => {
   const locked = { ...coins[0]!, lock: "timed" as const, unlock_height: 90 };
   const nested = { ...coins[1]!, lock: { kind: "timed" as const, address: "owner", unlock_height: 100 } };
-  const list = [...coins, locked, nested];
-  assert.deepEqual(list.filter(isPayment), coins);
-  assert.deepEqual(spendable(list, []), coins);
+  const due = { ...coins[1]!, index: 1, unlock: 90 };
+  const list = [...coins, due, locked, nested];
+  assert.deepEqual(list.filter(isPayment), [...coins, due]);
+  assert.deepEqual(spendable(list, []), [...coins, due]);
   assert.deepEqual(timedOutputs(list), [
     { amount: locked.amount, unlockHeight: 90 },
     { amount: nested.amount, unlockHeight: 100 },

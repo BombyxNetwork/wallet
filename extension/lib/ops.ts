@@ -8,7 +8,7 @@ import type { CallInput } from "./provider";
 import type { Signer } from "./vault";
 
 export async function coins(chain: Chain, s: Pick<Signer, "owner">, sent: Sent[]) {
-  return spendable(await chain.rpc.getUtxos(s.owner), sent);
+  return spendable(await chain.rpc.getUtxos(s.owner, { timed: true }), sent);
 }
 export async function rate(chain: Chain) {
   const fee = await chain.rpc.estimateFee();

@@ -192,7 +192,7 @@ function useWalletState() {
       const listed = holdings(n, rpc, a.owner).catch(() => null);
       const [c, all, summary, current] = await Promise.all([
         verified,
-        rpc.getUtxos(a.owner),
+        rpc.getUtxos(a.owner, { timed: true }),
         api(n, "/api/address/" + a.address, { limit: "1" })
           .then((r) => ({
             rewards: parseDec(r.pending_atoms, "pending", MAX_AMOUNT),
@@ -210,7 +210,8 @@ function useWalletState() {
         const page = await history(n, a.address, "", 100).catch(() => null);
         if (g !== generation.current) return;
         if (page) {
-          next = { ...next, timed: page.transactions.flatMap((tx) => tx.timed) };
+          const timed = page.transactions.flatMap((tx) => tx.timed).filter((o) => o.unlockHeight > c.miningHeight);
+          next = { ...next, timed };
           setBalance(next);
         }
       }

@@ -84,7 +84,7 @@ export function Home() {
               )
             ) : (
               <>
-                <strong style={{ fontSize: hidden ? 36 : Math.min(42, 470 / Math.max(text.length, 6)) }}>{mask(text)}</strong>
+                <strong style={{ fontSize: hidden ? 36 : `min(42px, (100cqi - 60px) / ${text.length} * 1.6)` }}>{mask(text)}</strong>
                 <span>BOMX</span>
               </>
             )}
