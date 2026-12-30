@@ -32,6 +32,11 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
   if (route === 'orders') return json({height:1284,orders:[{order_id:sampleOrder,roles:['customer'],terms:{customer:address,provider:'b2'.repeat(32),gateway:'c3'.repeat(32),budget:'100000000'},settled:'0',seq:0,signed:{receipt:null,batch:null}}]});
   if (route === 'bridge/pairings') return json({pairings:state.pairings});
   if (route === 'bridge/pending') return json({pending:state.pending && state.pairings.length ? [{id:'sample-pending',pairing:state.pairings[0],request:{op:'authorize',preview:{order:sampleOrder,seq:1,cumulative:'200000000'}},cost:'200000000',allowance_left:'0',age_secs:10}] : []});
+  if (route.startsWith('contract/idl/')) {
+    const program = route.slice('contract/idl/'.length);
+    if (!/^[0-9a-f]{64}$/i.test(program)) return json({ error: 'program: invalid 64-hex ID' }, 400);
+    return json({ program: program.toLowerCase(), authority: null, idl: null });
+  }
   return json({error:'Preview endpoint not found'},404);
 }
 export async function POST(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
@@ -58,6 +63,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ path: stri
     return json({id,to:body.to,amount:amount(value),fee:amount(fee),change:amount(balance-value-fee),change_address:address,inputs:3,inputs_total:amount(balance),size:240,txid:'15'.repeat(48),expires_in_secs:120});
   }
   if (route === 'send/confirm') { if (!state.payment || !body.id || state.payment.id !== body.id || state.payment.expires < Date.now()) return json({error:'Preview expired; review again'},404);state.payment=undefined;return json({txid:'15'.repeat(48)}); }
+  if (route === 'contract/simulate') {
+    const validId = (id: unknown) => typeof id === 'string' && /^[0-9a-f]{64}$/i.test(id);
+    if (!validId(body.program) || !Array.isArray(body.accounts) || !body.accounts.every((a: {id?: unknown}) => validId(a?.id))) {
+      return json({error:'Program and account IDs require 64 hexadecimal characters'},400);
+    }
+    return json({ok:true,gas_used:1000,exit_code:0,error:null,return_hex:'',logs_hex:[],log_programs:[],changed_accounts:[],notice:'Sample simulation only'});
+  }
   if (route === `order/${sampleOrder}/authorize/prepare` || ['contract/call/prepare','contract/deploy/prepare'].includes(route)) {
     const id=crypto.randomUUID();
     if (route === 'contract/call/prepare') {
@@ -87,6 +99,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ path: stri
   if(route==='bridge/approve'){
     if(!state.pending || body.id!=='sample-pending' || !state.pairings.length)return json({error:'Sample request no longer pending'},404);
     state.pending=false;return json({result:body.approve?'approved':'rejected'});
+  }
+  if (route.startsWith('contract/idl/')) {
+    const program = route.slice('contract/idl/'.length);
+    if (!/^[0-9a-f]{64}$/i.test(program)) return json({ error: 'program: invalid 64-hex ID' }, 400);
+    return json({ program: program.toLowerCase(), authority: null, idl: null });
   }
   return json({error:'Preview endpoint not found'},404);
 }
