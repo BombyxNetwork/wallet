@@ -347,6 +347,7 @@ test("BRC-1 accounts and instructions match the standard", () => {
   assert.equal(initAccountData(owner), toHex(encodeInstruction(brc1, "init_account", { owner })));
   const holding = "41" + mint + owner + "0100000000000080";
   assert.deepEqual(parseHolding(holding), { mint, holder: owner, amount: (1n << 63n) + 1n });
+  assert.deepEqual(parseHolding(holding + "02000000"), { mint, holder: owner, amount: (1n << 63n) + 1n });
   assert.throws(() => parseHolding("4d" + holding.slice(2)));
   assert.deepEqual(parseMint("4d" + owner + "e803000000000000" + "06"), { authority: owner, supply: 1000n, decimals: 6 });
   assert.throws(() => parseMint("4d" + owner + "e803000000000000" + "13"));

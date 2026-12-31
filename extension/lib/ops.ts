@@ -195,7 +195,7 @@ export async function tokenChanges(rpc: NodeRpc, owner: string, sim: SimulateRes
 }
 function safeHolding(hex: string) {
   try {
-    return hex.length === HOLDING_LEN * 2 ? parseHolding(hex) : null;
+    return hex.length === HOLDING_LEN * 2 || hex.length === 73 * 2 ? parseHolding(hex) : null;
   } catch {
     return null;
   }

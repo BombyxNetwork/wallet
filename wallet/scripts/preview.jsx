@@ -39,7 +39,7 @@ function Send({ asset }) {
   async function review() {
     if (token) {
       setDraft({ kind: 'token', quote: {
-        token, amount: units, recipient: to, open: { draft: { deposit: 473000n, fee: 0n } }, estimate: 2075893n,
+        token, amount: units, recipient: to, open: { draft: { deposit: 477000n, fee: 0n } }, estimate: 2075893n,
       } });
     } else {
       const payment = await api('send/prepare', { to, amount: formatUnits(units, 8), fee_atoms: String(fee) });

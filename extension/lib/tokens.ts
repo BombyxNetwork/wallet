@@ -2,7 +2,8 @@ import { fromHex, toHex, utf8, le, readLe, pda, minBalance, parseAddress, type N
 import { api, checkPayee, type Network } from "./network";
 import type { CallRequest } from "./build";
 
-export const HOLDING_LEN = 73;
+export const HOLDING_LEN = 77;
+const LEGACY_HOLDING_LEN = 73;
 export const MINT_LEN = 42;
 const hex32 = /^[0-9a-f]{64}$/;
 
@@ -21,7 +22,7 @@ export function holdingId(program: string, mint: string, owner: string) {
 }
 export function parseHolding(dataHex: string) {
   const b = fromHex(dataHex);
-  if (b.length !== HOLDING_LEN || b[0] !== 0x41) throw Error("token");
+  if ((b.length !== HOLDING_LEN && b.length !== LEGACY_HOLDING_LEN) || b[0] !== 0x41) throw Error("token");
   return { mint: toHex(b.subarray(1, 33)), holder: toHex(b.subarray(33, 65)), amount: readLe(b.subarray(65, 73)) };
 }
 export function parseMint(dataHex: string) {
