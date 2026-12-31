@@ -3,7 +3,7 @@ import { contractCall, payment, fitGas, MAX_GAS, type CallRequest, type Contract
 import { systemProgram } from "./programs";
 import { spendable, type Sent } from "./keyring";
 import { api, checkPayee, type Chain, type Network } from "./network";
-import { parseHolding, tokenTransfer, HOLDING_LEN, type Token } from "./tokens";
+import { parseHolding, parseMint, holdingId, tokenTransfer, HOLDING_LEN, type Token } from "./tokens";
 import type { CallInput } from "./provider";
 import type { Signer } from "./vault";
 
@@ -160,12 +160,35 @@ export function decodeInstruction(idl: Idl, data: string): { instruction: string
 export type TokenChange = { account: string; mint: string; before: bigint; after: bigint };
 export async function tokenChanges(rpc: NodeRpc, owner: string, sim: SimulateResult): Promise<TokenChange[]> {
   const out: TokenChange[] = [];
+  const mintOwners = new Map<string, string | null>();
+  const verifiedMintOwner = async (mint: string): Promise<string | null> => {
+    if (mintOwners.has(mint)) return mintOwners.get(mint)!;
+    const acc = await rpc.getAccount(mint).catch(() => null);
+    let prog: string | null = null;
+    if (acc?.data_hex) {
+      try {
+        parseMint(acc.data_hex);
+        prog = acc.owner;
+      } catch {
+        prog = null;
+      }
+    }
+    mintOwners.set(mint, prog);
+    return prog;
+  };
   for (const c of sim.changed_accounts ?? []) {
     const after = c.account?.data_hex ? safeHolding(c.account.data_hex) : null;
     const prev = await rpc.getAccount(c.id).catch(() => null);
     const before = prev?.data_hex ? safeHolding(prev.data_hex) : null;
     const h = after ?? before;
     if (!h || h.holder !== owner) continue;
+    // Verify the account is the canonical BRC-1 holding PDA owned by the legitimate mint's token program.
+    const prog = await verifiedMintOwner(h.mint);
+    if (!prog) continue;
+    if (c.id !== holdingId(prog, h.mint, owner)) continue;
+    if (after && c.account?.owner !== prog) continue;
+    if (before && prev?.owner !== prog) continue;
+    if (before && after && (before.mint !== after.mint || before.holder !== after.holder)) continue;
     out.push({ account: c.id, mint: h.mint, before: before?.amount ?? 0n, after: after?.amount ?? 0n });
   }
   return out;
