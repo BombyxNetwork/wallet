@@ -28,7 +28,12 @@ export function issuePreview(peer: string) {
     if (item.expires <= now) previews.delete(key);
     else if (item.peer === peer) active++;
   }
-  if (active >= 12 || previews.size >= 256) return null;
+  if (active >= 12) return null;
+  while (previews.size >= 256) {
+    const oldest = previews.keys().next().value;
+    if (oldest === undefined) break;
+    previews.delete(oldest);
+  }
   const token = `design-preview-${crypto.randomUUID()}`;
   previews.set('Bearer ' + token, {
     peer,

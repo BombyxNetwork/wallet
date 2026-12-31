@@ -242,7 +242,15 @@ export function Password() {
         {done ? (
           <Button onClick={nav.back}>{t("common.done")}</Button>
         ) : (
-          <Button disabled={!valid || busy} onClick={() => void run(() => w.changePassword(cur, next)).then(() => setDone(true))}>
+          <Button
+            disabled={!valid || busy}
+            onClick={() =>
+              void run(async () => {
+                await w.changePassword(cur, next);
+                setDone(true);
+              })
+            }
+          >
             {busy && <Spinner />}
             {t("password.save")}
           </Button>

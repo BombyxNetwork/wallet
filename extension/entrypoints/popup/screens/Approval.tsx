@@ -211,6 +211,9 @@ export function Approval() {
         {(a.method === "sendTransaction" || a.method === "sendContractCall") && prep && !problem && (
           <p className="hint">{t("approval.broadcastNote")}</p>
         )}
+        {(a.method === "signTransaction" || a.method === "signContractCall") && prep && !problem && (
+          <p className="hint">This returns a signed transaction to the site without broadcasting it; the site may broadcast it later.</p>
+        )}
         {problem && <Alert text={t(problem)} />}
         {error && <Alert text={t(error)} />}
       </main>
@@ -231,12 +234,17 @@ function CallReview({ prep }: { prep: Extract<Prepared, { kind: "call" }> }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const { sim, decoded, draft, changes } = prep;
+  const verifiedSystem = systemProgram(decoded.program);
   return (
     <>
       <div className="card">
         <Line label={t("approval.program")}>
           <span className="program">
-            {decoded.name && <b>{decoded.name}</b>}
+            {verifiedSystem ? (
+              <b>{verifiedSystem}</b>
+            ) : (
+              decoded.name && <b title="Self-reported program name from contract IDL">{decoded.name} (unverified)</b>
+            )}
             <code title={decoded.program}>{short(decoded.program, 6, 6)}</code>
           </span>
         </Line>
@@ -277,7 +285,15 @@ function CallReview({ prep }: { prep: Extract<Prepared, { kind: "call" }> }) {
           {changes.map((c) => {
             const d = c.after - c.before;
             return (
-              <Line key={c.account} label={c.symbol ? <b>{c.symbol}</b> : <code title={c.mint}>{short(c.mint, 6, 4)}</code>}>
+              <Line
+                key={c.account}
+                label={
+                  <span className="program">
+                    {c.symbol && <b>{c.symbol}</b>}
+                    <code title={c.mint}>{short(c.mint, 6, 4)}</code>
+                  </span>
+                }
+              >
                 <b className={d < 0n ? "neg" : "pos"}>
                   {d < 0n ? "−" : "+"}
                   {formatUnits(d < 0n ? -d : d, c.decimals)}

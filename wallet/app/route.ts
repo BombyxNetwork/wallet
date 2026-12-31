@@ -1,8 +1,31 @@
 import { issuePreview } from '@/lib/preview';
 import { readFile } from 'node:fs/promises';
+import { isIP } from 'node:net';
 import path from 'node:path';
 
 export const dynamic = 'force-dynamic';
+
+function normalizePeerIp(value: string | null): string {
+  const raw = value?.trim();
+  if (!raw || raw.includes('%')) return 'local';
+  const kind = isIP(raw);
+  if (kind === 4) return raw;
+  if (kind !== 6) return 'local';
+  try {
+    const canonical = new URL('http://[' + raw + ']').hostname.slice(1, -1);
+    const mapped = /^::ffff:([a-f0-9]+):([a-f0-9]+)$/.exec(canonical);
+    if (mapped) {
+      const high = parseInt(mapped[1], 16);
+      const low = parseInt(mapped[2], 16);
+      return [high >> 8, high & 255, low >> 8, low & 255].join('.');
+    }
+    const [head, tail] = canonical.split('::').map((part) => (part ? part.split(':') : []));
+    const groups = tail ? [...head, ...Array(8 - head.length - tail.length).fill('0'), ...tail] : head;
+    return groups.slice(0, 4).join(':') + '::/64';
+  } catch {
+    return 'local';
+  }
+}
 
 function escapeAttribute(value: string) {
   return value.replace(/[&<>"']/g, c => ({
@@ -23,7 +46,7 @@ export async function GET(request: Request) {
     }
     return new Response(await readFile(path.join(process.cwd(), 'public/install.html')), { headers });
   }
-  const token = issuePreview(request.headers.get('x-bombyx-ip') || 'local');
+  const token = issuePreview(normalizePeerIp(request.headers.get('x-bombyx-ip')));
   if (!token) return new Response('Preview limit reached. Try again in 15 minutes.', { status: 429, headers });
   return new Response(`<!doctype html>
 <html lang="en">

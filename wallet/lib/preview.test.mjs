@@ -12,9 +12,11 @@ test('only live server-issued preview sessions are accepted', (t) => {
   for (let i = 0; i < 11; i++) assert.ok(issuePreview('client'));
   assert.equal(issuePreview('client'), null);
   for (let i = 0; i < 244; i++) assert.ok(issuePreview(String(i)));
-  assert.equal(issuePreview('visitor'), null);
-  assert.ok(session(first));
-  t.mock.method(Date, 'now', () => start + 15 * 60_000);
+  const visitor = issuePreview('visitor');
+  assert.ok(visitor);
+  assert.ok(session(request(visitor)));
   assert.equal(session(first), null);
+  t.mock.method(Date, 'now', () => start + 15 * 60_000);
+  assert.equal(session(request(visitor)), null);
   assert.ok(issuePreview('client'));
 });
