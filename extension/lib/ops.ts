@@ -1,6 +1,6 @@
 import { parseAddress, parseDec, MAX_AMOUNT, decodeEvent, parseIdl, fromHex, toHex, type Idl, type NodeRpc, type SimulateResult } from "@bombyx/sdk";
 import { contractCall, payment, fitGas, MAX_GAS, type CallRequest, type ContractCall, type Payment } from "./build";
-import { systemProgram } from "./programs";
+import { isLoaderProgram, systemProgram } from "./programs";
 import { spendable, type Sent } from "./keyring";
 import { api, checkPayee, type Chain, type Network } from "./network";
 import { parseHolding, parseMint, holdingId, allowanceId, tokenTransfer, HOLDING_LEN, type Token } from "./tokens";
@@ -118,9 +118,54 @@ export async function confirmation(chain: Chain, txid: string, ms = 180_000, sto
   return false;
 }
 
+function decodeLoaderInstruction(data: string): { instruction: string | null; args: [string, string][] } {
+  try {
+    const b = fromHex(data);
+    if (b.length < 33) return { instruction: null, args: [] };
+    const op = b[0];
+    const target = toHex(b.subarray(1, 33));
+    if (op === 0) {
+      const idlLen = b.length - 33;
+      return {
+        instruction: "set_idl",
+        args: [
+          ["target_program", target],
+          ["idl_bytes", idlLen === 0 ? "0 (clear IDL)" : String(idlLen)],
+        ],
+      };
+    }
+    if (op === 1) {
+      if (b.length === 34 && b[33] === 0) {
+        return {
+          instruction: "set_authority",
+          args: [
+            ["target_program", target],
+            ["new_authority", "RENOUNCE (permanent)"],
+          ],
+        };
+      }
+      if (b.length === 66 && b[33] === 1) {
+        return {
+          instruction: "set_authority",
+          args: [
+            ["target_program", target],
+            ["new_authority", toHex(b.subarray(34, 66))],
+          ],
+        };
+      }
+    }
+  } catch {
+    // fall through to unknown instruction
+  }
+  return { instruction: null, args: [] };
+}
+
 export type Decoded = { program: string; name: string | null; instruction: string | null; args: [string, string][] };
 export async function describeCall(n: Network, program: string, data: string): Promise<Decoded> {
   const base: Decoded = { program, name: systemProgram(program) ?? null, instruction: null, args: [] };
+  if (isLoaderProgram(program)) {
+    return { ...base, ...decodeLoaderInstruction(data) };
+  }
   try {
     const info = await api(n, "/api/program/" + program, { limit: "1" });
     if (!info?.idl) return base;
@@ -221,9 +266,15 @@ export async function tokenChanges(rpc: NodeRpc, owner: string, sim: SimulateRes
 }
 
 export type AppendedOut = { amount: bigint; recipient: string | null; isOther: boolean };
-export type CallRisks = { appended: AppendedOut[]; cpiSystemPrograms: string[] };
+export type StaticWritableRisk = { id: string; label: string };
+export type CallRisks = { appended: AppendedOut[]; cpiSystemPrograms: string[]; isLoaderCall: boolean };
 
-export function callRiskSummary(owner: string, program: string, sim: SimulateResult): CallRisks {
+export function callRiskSummary(
+  owner: string,
+  program: string,
+  sim: SimulateResult,
+  accounts?: { id: string; writable: boolean }[],
+): CallRisks {
   const appended: AppendedOut[] = [];
   // Prefer `sim.withdrawals` (excludes synthetic unused gas refund) when supported by the node.
   const outs = sim.withdrawals ?? sim.appended ?? [];
@@ -249,6 +300,12 @@ export function callRiskSummary(owner: string, program: string, sim: SimulateRes
   const cpiSet = new Set<string>();
   const directSystem = systemProgram(program);
   if (!directSystem) {
+    // Statically inspect declared call accounts so a simulation-evading contract (branching on block_height
+    // or external state) cannot hide system-program CPI capability behind a benign simulation.
+    for (const acc of accounts ?? []) {
+      const name = systemProgram(acc.id);
+      if (name) cpiSet.add(name);
+    }
     for (const lp of sim.log_programs ?? []) {
       const name = systemProgram(lp);
       if (name) cpiSet.add(name);
@@ -258,7 +315,40 @@ export function callRiskSummary(owner: string, program: string, sim: SimulateRes
       if (name) cpiSet.add(name);
     }
   }
-  return { appended, cpiSystemPrograms: Array.from(cpiSet) };
+  return { appended, cpiSystemPrograms: Array.from(cpiSet), isLoaderCall: isLoaderProgram(program) };
+}
+
+export async function staticWritableRisks(
+  rpc: NodeRpc,
+  owner: string,
+  program: string,
+  accounts: { id: string; writable: boolean }[],
+): Promise<StaticWritableRisk[]> {
+  if (systemProgram(program) && !isLoaderProgram(program)) return [];
+  const out: StaticWritableRisk[] = [];
+  const seen = new Set<string>();
+  for (const a of accounts) {
+    if (!a.writable) continue;
+    const id = a.id.toLowerCase();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    // Do NOT swallow RPC errors: fail closed so a transient RPC failure cannot hide writable sensitive accounts.
+    const prev = await rpc.getAccount(a.id);
+    if (!prev) continue;
+    const ownerSys = systemProgram(prev.owner);
+    const holding = prev.data_hex ? safeHolding(prev.data_hex) : null;
+    const allow = prev.data_hex ? safeAllowance(prev.data_hex) : null;
+    if (holding && holding.holder === owner) {
+      out.push({ id: a.id, label: "Your token holding" });
+    } else if (allow && allow.owner === owner) {
+      out.push({ id: a.id, label: "Your spending allowance" });
+    } else if (isLoaderProgram(prev.owner)) {
+      out.push({ id: a.id, label: "Program metadata / authority" });
+    } else if (ownerSys) {
+      out.push({ id: a.id, label: `${ownerSys} account` });
+    }
+  }
+  return out;
 }
 
 export async function allowanceChanges(rpc: NodeRpc, owner: string, sim: SimulateResult): Promise<AllowanceChange[]> {

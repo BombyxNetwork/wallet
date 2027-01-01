@@ -25,6 +25,7 @@ import {
   txid,
   SIG_LEN,
   SYSTEM_PROGRAMS,
+  loaderId,
   type Prepared,
 } from "@bombyx/sdk";
 import { action, allowed } from "../lib/provider";
@@ -35,7 +36,7 @@ import { spendable, ensureAccounts, describe as describeAccount, type Sent, type
 import { holdingId, parseHolding, parseMint, formatUnits, parseUnits, transferData, initAccountData, tokenTransfer, HOLDING_LEN } from "../lib/tokens";
 import { isPayment, timedOutputs } from "../lib/outputs";
 import { systemProgram } from "../lib/programs";
-import { decodeInstruction, describeCall, quotePayment } from "../lib/ops";
+import { decodeInstruction, describeCall, quotePayment, callRiskSummary, staticWritableRisks } from "../lib/ops";
 import { resources } from "../lib/i18n";
 
 const brc1 = parseIdl(readFileSync("../sdk/bombyx/chain/contracts/standards/brc1/brc1.idl.json", "utf8"));
@@ -467,4 +468,55 @@ test("approvals identify system programs without an IDL and decode both escrow t
   const decoded = await describeCall(defaults, SYSTEM_PROGRAMS.escrow, data);
   assert.equal(decoded.name, "System: Escrow");
   assert.deepEqual(decoded.args, [["give_amount", "5"], ["want_amount", "8"]]);
+});
+
+test("approvals recognize loaderId natively and flag static system-program/writable risks despite benign simulation", async () => {
+  const loader = loaderId();
+  assert.equal(systemProgram(loader), "System: Program Loader");
+  const targetProg = "ab".repeat(32);
+  const newAuth = "cd".repeat(32);
+  const setAuth = await describeCall(defaults, loader, "01" + targetProg + "01" + newAuth);
+  assert.equal(setAuth.name, "System: Program Loader");
+  assert.equal(setAuth.instruction, "set_authority");
+  assert.deepEqual(setAuth.args, [["target_program", targetProg], ["new_authority", newAuth]]);
+
+  const renounce = await describeCall(defaults, loader, "01" + targetProg + "00");
+  assert.equal(renounce.instruction, "set_authority");
+  assert.deepEqual(renounce.args, [["target_program", targetProg], ["new_authority", "RENOUNCE (permanent)"]]);
+
+  const setIdl = await describeCall(defaults, loader, "00" + targetProg + "7b7d");
+  assert.equal(setIdl.instruction, "set_idl");
+  assert.deepEqual(setIdl.args, [["target_program", targetProg], ["idl_bytes", "2"]]);
+
+  const owner = "11".repeat(32);
+  const evilProg = "ee".repeat(32);
+  const emptySim = {
+    tip: "00".repeat(48),
+    height: 1,
+    ok: true,
+    exit_code: 0,
+    gas_used: 1000,
+    error: null,
+    return_hex: "",
+    logs_hex: [],
+    changed_accounts: [],
+    log_programs: [],
+    withdrawals: [],
+    appended: [],
+  };
+  const risks = callRiskSummary(owner, evilProg, emptySim, [
+    { id: SYSTEM_PROGRAMS.brc1, writable: false },
+    { id: "22".repeat(32), writable: true },
+  ]);
+  assert.deepEqual(risks.cpiSystemPrograms, ["System: BRC-1"]);
+  assert.equal(risks.isLoaderCall, false);
+  const loaderRisks = callRiskSummary(owner, loader, emptySim, []);
+  assert.equal(loaderRisks.isLoaderCall, true);
+
+  const metaId = "33".repeat(32);
+  const fakeRpc = {
+    getAccount: async (id: string) => (id === metaId ? { owner: loader, balance: "1", data_hex: "", executable: false } : null),
+  } as any;
+  const staticRisks = await staticWritableRisks(fakeRpc, owner, evilProg, [{ id: metaId, writable: true }]);
+  assert.deepEqual(staticRisks, [{ id: metaId, label: "Program metadata / authority" }]);
 });

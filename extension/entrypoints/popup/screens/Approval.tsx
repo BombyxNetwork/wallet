@@ -5,7 +5,7 @@ import { systemProgram } from "../../../lib/programs";
 import { WalletIcon } from "../../../components/kit/WalletIcon";
 import { useTask, useWallet, notify, errorKey, payeeErrors } from "../wallet";
 import { Header, Avatar, Alert, Line, SiteMark, Spinner, bomx, short, hostOf } from "../parts";
-import { quotePayment, quoteCall, submit, describeCall, tokenChanges, allowanceChanges, callRiskSummary, callRequest, type Simulation, type Decoded, type TokenChange, type AllowanceChange, type CallRisks } from "../../../lib/ops";
+import { quotePayment, quoteCall, submit, describeCall, tokenChanges, allowanceChanges, callRiskSummary, staticWritableRisks, callRequest, type Simulation, type Decoded, type TokenChange, type AllowanceChange, type CallRisks, type StaticWritableRisk } from "../../../lib/ops";
 import type { Payment, ContractCall } from "../../../lib/build";
 import { api, type Chain } from "../../../lib/network";
 import { formatUnits, parseMint } from "../../../lib/tokens";
@@ -21,6 +21,7 @@ type Prepared =
       changes: (TokenChange & { decimals: number; symbol: string })[];
       allowances: (AllowanceChange & { decimals: number; symbol: string })[];
       risks: CallRisks;
+      staticRisks: StaticWritableRisk[];
     };
 
 export function Approval() {
@@ -56,9 +57,10 @@ export function Approval() {
       ]);
       // Never swallow RPC errors in tokenChanges/allowanceChanges/mint lookups: fail closed so a 429/timeout
       // cannot hide a token drain, invert a loss into a gain, or misformat decimals by 10^18x.
-      const [raw, rawAllow] = await Promise.all([
+      const [raw, rawAllow, staticRisks] = await Promise.all([
         tokenChanges(c.rpc, account.owner, q.sim),
         allowanceChanges(c.rpc, account.owner, q.sim),
+        staticWritableRisks(c.rpc, account.owner, a.program, req.accounts),
       ]);
       const metaFor = async (mint: string) => {
         const postMint = q.sim.changed_accounts?.find((x) => x.id === mint)?.account;
@@ -72,8 +74,8 @@ export function Approval() {
       };
       const changes = await Promise.all(raw.map(async (x) => ({ ...x, ...(await metaFor(x.mint)) })));
       const allowances = await Promise.all(rawAllow.map(async (x) => ({ ...x, ...(await metaFor(x.mint)) })));
-      const risks = callRiskSummary(account.owner, a.program, q.sim);
-      setPrep({ kind: "call", draft: q.sim.ok ? q.draft : undefined, sim: q.sim, decoded, changes, allowances, risks });
+      const risks = callRiskSummary(account.owner, a.program, q.sim, req.accounts);
+      setPrep({ kind: "call", draft: q.sim.ok ? q.draft : undefined, sim: q.sim, decoded, changes, allowances, risks, staticRisks });
     })().catch((e) => {
       const key = errorKey(e);
       setProblem(key);
@@ -245,7 +247,7 @@ export function Approval() {
 function CallReview({ prep }: { prep: Extract<Prepared, { kind: "call" }> }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const { sim, decoded, draft, changes, allowances, risks } = prep;
+  const { sim, decoded, draft, changes, allowances, risks, staticRisks } = prep;
   const verifiedSystem = systemProgram(decoded.program);
   return (
     <>
@@ -300,6 +302,35 @@ function CallReview({ prep }: { prep: Extract<Prepared, { kind: "call" }> }) {
           <small>{sim.ok ? t("approval.gas", { n: sim.gas_used.toLocaleString() }) : sim.error}</small>
         </span>
       </div>
+      {!verifiedSystem && sim.ok && (
+        <p className="hint">
+          Simulation reflects current chain state only. An unverified contract can behave differently on-chain if block height or external state changes.
+        </p>
+      )}
+      {risks.isLoaderCall && (
+        <div className="card">
+          <small className="card-title">Program loader operation (high risk)</small>
+          <Line label="Warning">
+            <b className="neg">
+              {decoded.instruction === "set_authority"
+                ? "Transfers or permanently renounces program authority"
+                : decoded.instruction === "set_idl"
+                  ? "Overwrites on-chain program IDL metadata"
+                  : "Modifies on-chain program metadata / authority"}
+            </b>
+          </Line>
+        </div>
+      )}
+      {staticRisks.length > 0 && (
+        <div className="card">
+          <small className="card-title">Writable sensitive accounts (warning)</small>
+          {staticRisks.map((sr) => (
+            <Line key={sr.id} label={<b className="neg">{sr.label}</b>}>
+              <code title={sr.id}>{short(sr.id, 6, 4)}</code>
+            </Line>
+          ))}
+        </div>
+      )}
       {changes.length > 0 && (
         <div className="card">
           <small className="card-title">{t("approval.tokenChanges")}</small>
