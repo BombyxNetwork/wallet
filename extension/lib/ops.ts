@@ -80,7 +80,7 @@ export async function quoteToken(chain: Chain, s: Signer, sent: Sent[], token: T
   const plan = await tokenTransfer(chain.rpc, token, s.owner, recipient, amount);
   if (!plan.open) {
     const q = await quoteCall(chain, s, sent, plan.transfer);
-    if (!q.sim.ok) throw Error("simulation");
+    if (!q.sim.ok || (q.sim.appended?.length ?? 0) > 0) throw Error("simulation");
     return {
       token,
       to: plan.to,
@@ -93,7 +93,7 @@ export async function quoteToken(chain: Chain, s: Signer, sent: Sent[], token: T
     } satisfies TokenQuote;
   }
   const sim = await simulate(chain.rpc, s, plan.open);
-  if (!sim.ok) throw Error("simulation");
+  if (!sim.ok || (sim.appended?.length ?? 0) > 0) throw Error("simulation");
   const { payer, list, r } = await funding(chain, s, sent);
   const open = { sim, draft: contractCall(payer, list, { ...plan.open, gasLimit: sim.gas }, r) };
   const estimate = contractCall(payer, list, { ...plan.transfer, gasLimit: sim.gas }, r).fee;
@@ -158,12 +158,35 @@ export function decodeInstruction(idl: Idl, data: string): { instruction: string
 }
 
 export type TokenChange = { account: string; mint: string; before: bigint; after: bigint };
+export type AllowanceChange = { account: string; tokenAccount: string; mint: string; spender: string; before: bigint; after: bigint };
+
+const ALLOWANCE_TAG = 0x4c;
+const ALLOWANCE_LEN = 105;
+
+function safeAllowance(hex: string): { tokenAccount: string; owner: string; spender: string; amount: bigint } | null {
+  if (hex.length !== ALLOWANCE_LEN * 2) return null;
+  try {
+    const b = fromHex(hex);
+    if (b.length !== ALLOWANCE_LEN || b[0] !== ALLOWANCE_TAG) return null;
+    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    return {
+      tokenAccount: toHex(b.subarray(1, 33)),
+      owner: toHex(b.subarray(33, 65)),
+      spender: toHex(b.subarray(65, 97)),
+      amount: dv.getBigUint64(97, true),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function tokenChanges(rpc: NodeRpc, owner: string, sim: SimulateResult): Promise<TokenChange[]> {
   const out: TokenChange[] = [];
   const mintOwners = new Map<string, string | null>();
   const verifiedMintOwner = async (mint: string): Promise<string | null> => {
     if (mintOwners.has(mint)) return mintOwners.get(mint)!;
-    const acc = await rpc.getAccount(mint).catch(() => null);
+    // Do NOT swallow RPC errors (e.g. 429/timeout): fail closed so the approval UI never hides a token drain.
+    const acc = await rpc.getAccount(mint);
     let prog: string | null = null;
     if (acc?.data_hex) {
       try {
@@ -178,7 +201,8 @@ export async function tokenChanges(rpc: NodeRpc, owner: string, sim: SimulateRes
   };
   for (const c of sim.changed_accounts ?? []) {
     const after = c.account?.data_hex ? safeHolding(c.account.data_hex) : null;
-    const prev = await rpc.getAccount(c.id).catch(() => null);
+    // Propagate RPC errors instead of defaulting `prev = null` (which would invert a -999 drain into +1).
+    const prev = await rpc.getAccount(c.id);
     const before = prev?.data_hex ? safeHolding(prev.data_hex) : null;
     const h = after ?? before;
     if (!h || h.holder !== owner) continue;
@@ -190,6 +214,32 @@ export async function tokenChanges(rpc: NodeRpc, owner: string, sim: SimulateRes
     if (before && prev?.owner !== prog) continue;
     if (before && after && (before.mint !== after.mint || before.holder !== after.holder)) continue;
     out.push({ account: c.id, mint: h.mint, before: before?.amount ?? 0n, after: after?.amount ?? 0n });
+  }
+  return out;
+}
+
+export async function allowanceChanges(rpc: NodeRpc, owner: string, sim: SimulateResult): Promise<AllowanceChange[]> {
+  const out: AllowanceChange[] = [];
+  for (const c of sim.changed_accounts ?? []) {
+    const after = c.account?.data_hex ? safeAllowance(c.account.data_hex) : null;
+    const prev = await rpc.getAccount(c.id);
+    const before = prev?.data_hex ? safeAllowance(prev.data_hex) : null;
+    const al = after ?? before;
+    if (!al || al.owner !== owner) continue;
+    const prog = c.account?.owner ?? prev?.owner;
+    if (!prog) continue;
+    // Resolve underlying TokenAccount to identify the mint being approved.
+    const ta = await rpc.getAccount(al.tokenAccount);
+    const holding = ta?.data_hex ? safeHolding(ta.data_hex) : null;
+    if (!holding || ta?.owner !== prog || holding.holder !== owner) continue;
+    out.push({
+      account: c.id,
+      tokenAccount: al.tokenAccount,
+      mint: holding.mint,
+      spender: al.spender,
+      before: before?.amount ?? 0n,
+      after: after?.amount ?? 0n,
+    });
   }
   return out;
 }

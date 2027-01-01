@@ -96,6 +96,7 @@ export default defineBackground(() => {
       if (m.type === "view") return p.request;
       if (m.type !== "approve") {
         await end(p, undefined, m.type === "reject" && typeof m.result === "string" ? m.result : undefined);
+        void arm();
         return true;
       }
       const a = p.request.action;
@@ -103,20 +104,24 @@ export default defineBackground(() => {
         const r = m.result;
         if (!r || typeof r.address !== "string" || !Number.isInteger(r.index)) {
           await end(p);
+          void arm();
           return false;
         }
         const all = await sites();
         all[p.origin] = { origin: p.origin, index: r.index, address: r.address, at: Date.now() };
         await local.set({ sites: all });
         await end(p, r.address);
+        void arm();
         return true;
       }
       const g = await grant(p.origin);
       if (!g || g.address !== p.request.address || m.result === undefined) {
         await end(p);
+        void arm();
         return false;
       }
       await end(p, m.result);
+      void arm();
       return true;
     }
     if (m.type === "touch") return arm().then(() => true);
@@ -201,6 +206,9 @@ export default defineBackground(() => {
   });
   chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === "autolock") void serial(lock);
+  });
+  chrome.storage.session.onChanged.addListener((changes) => {
+    if ("seed" in changes) void serial(arm);
   });
   chrome.tabs.onRemoved.addListener(
     (tab) =>

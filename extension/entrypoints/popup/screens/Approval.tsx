@@ -5,7 +5,7 @@ import { systemProgram } from "../../../lib/programs";
 import { WalletIcon } from "../../../components/kit/WalletIcon";
 import { useTask, useWallet, notify, errorKey, payeeErrors } from "../wallet";
 import { Header, Avatar, Alert, Line, SiteMark, Spinner, bomx, short, hostOf } from "../parts";
-import { quotePayment, quoteCall, submit, describeCall, tokenChanges, callRequest, type Simulation, type Decoded, type TokenChange } from "../../../lib/ops";
+import { quotePayment, quoteCall, submit, describeCall, tokenChanges, allowanceChanges, callRequest, type Simulation, type Decoded, type TokenChange, type AllowanceChange } from "../../../lib/ops";
 import type { Payment, ContractCall } from "../../../lib/build";
 import { api, type Chain } from "../../../lib/network";
 import { formatUnits, parseMint } from "../../../lib/tokens";
@@ -13,7 +13,14 @@ import { formatUnits, parseMint } from "../../../lib/tokens";
 type Prepared =
   | { kind: "none" }
   | { kind: "payment"; draft: Payment }
-  | { kind: "call"; draft?: ContractCall; sim: Simulation; decoded: Decoded; changes: (TokenChange & { decimals: number; symbol: string })[] };
+  | {
+      kind: "call";
+      draft?: ContractCall;
+      sim: Simulation;
+      decoded: Decoded;
+      changes: (TokenChange & { decimals: number; symbol: string })[];
+      allowances: (AllowanceChange & { decimals: number; symbol: string })[];
+    };
 
 export function Approval() {
   const { t } = useTranslation();
@@ -46,22 +53,24 @@ export function Approval() {
         w.withSigner((s) => quoteCall(c, s, w.sent, req, req.gasLimit), index),
         describeCall(w.net, a.program, a.data),
       ]);
-      const raw = await tokenChanges(c.rpc, account.owner, q.sim).catch(() => []);
-      const changes = await Promise.all(
-        raw.map(async (x) => {
-          const [m, info] = await Promise.all([
-            c.rpc.getAccount(x.mint).catch(() => null),
-            api(w.net, "/api/token/" + x.mint).catch(() => null),
-          ]);
-          let decimals = 0;
-          try {
-            decimals = m ? parseMint(m.data_hex).decimals : 0;
-          } catch {}
-          const symbol = typeof info?.metadata?.symbol === "string" ? info.metadata.symbol.replace(/[^\x20-\x7e]/g, "").slice(0, 10) : "";
-          return { ...x, decimals, symbol };
-        }),
-      );
-      setPrep({ kind: "call", draft: q.sim.ok ? q.draft : undefined, sim: q.sim, decoded, changes });
+      // Never swallow RPC errors in tokenChanges/allowanceChanges/mint lookups: fail closed so a 429/timeout
+      // cannot hide a token drain, invert a loss into a gain, or misformat decimals by 10^18x.
+      const [raw, rawAllow] = await Promise.all([
+        tokenChanges(c.rpc, account.owner, q.sim),
+        allowanceChanges(c.rpc, account.owner, q.sim),
+      ]);
+      const metaFor = async (mint: string) => {
+        const [m, info] = await Promise.all([
+          c.rpc.getAccount(mint),
+          api(w.net, "/api/token/" + mint).catch(() => null),
+        ]);
+        const decimals = m?.data_hex ? parseMint(m.data_hex).decimals : 0;
+        const symbol = typeof info?.metadata?.symbol === "string" ? info.metadata.symbol.replace(/[^\x20-\x7e]/g, "").slice(0, 10) : "";
+        return { decimals, symbol };
+      };
+      const changes = await Promise.all(raw.map(async (x) => ({ ...x, ...(await metaFor(x.mint)) })));
+      const allowances = await Promise.all(rawAllow.map(async (x) => ({ ...x, ...(await metaFor(x.mint)) })));
+      setPrep({ kind: "call", draft: q.sim.ok ? q.draft : undefined, sim: q.sim, decoded, changes, allowances });
     })().catch((e) => {
       const key = errorKey(e);
       setProblem(key);
@@ -233,7 +242,7 @@ export function Approval() {
 function CallReview({ prep }: { prep: Extract<Prepared, { kind: "call" }> }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const { sim, decoded, draft, changes } = prep;
+  const { sim, decoded, draft, changes, allowances } = prep;
   const verifiedSystem = systemProgram(decoded.program);
   return (
     <>
@@ -297,6 +306,29 @@ function CallReview({ prep }: { prep: Extract<Prepared, { kind: "call" }> }) {
                 <b className={d < 0n ? "neg" : "pos"}>
                   {d < 0n ? "−" : "+"}
                   {formatUnits(d < 0n ? -d : d, c.decimals)}
+                </b>
+              </Line>
+            );
+          })}
+        </div>
+      )}
+      {allowances.length > 0 && (
+        <div className="card">
+          <small className="card-title">Spending approval (warning)</small>
+          {allowances.map((al) => {
+            const unlimited = al.after >= (1n << 63n);
+            return (
+              <Line
+                key={al.account}
+                label={
+                  <span className="program">
+                    <b>{al.symbol || short(al.mint, 6, 4)}</b>
+                    <code title={al.spender}>to {short(al.spender, 6, 4)}</code>
+                  </span>
+                }
+              >
+                <b className={al.after > al.before ? "neg" : "pos"}>
+                  {al.after === 0n ? "Revoked" : unlimited ? "Unlimited" : formatUnits(al.after, al.decimals)}
                 </b>
               </Line>
             );

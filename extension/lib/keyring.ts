@@ -40,9 +40,13 @@ export async function load() {
   };
 }
 
+function popupToken(): string | undefined {
+  return typeof location !== "undefined" && location.hash.length > 1 ? location.hash.slice(1) : undefined;
+}
+
 export async function begin(seed: Uint8Array) {
   await session().set({ seed: toHex(seed) });
-  await chrome.runtime.sendMessage({ type: "touch" }).catch(() => undefined);
+  await chrome.runtime.sendMessage({ type: "touch", token: popupToken() }).catch(() => undefined);
 }
 export async function seed(): Promise<Uint8Array | undefined> {
   const { seed } = await session().get("seed");
@@ -52,7 +56,7 @@ export async function end() {
   await session().remove("seed");
   await chrome.runtime.sendMessage({ type: "lock" }).catch(() => undefined);
 }
-export const touch = () => chrome.runtime.sendMessage({ type: "touch" }).catch(() => undefined);
+export const touch = () => chrome.runtime.sendMessage({ type: "touch", token: popupToken() }).catch(() => undefined);
 
 export function describe(seedBytes: Uint8Array, index: number, name: string): Account {
   const s = signer(seedBytes, index);

@@ -115,8 +115,9 @@ export function Send({ asset }: { asset?: string }) {
           const c = w.chain!;
           if (!(await confirmation(c, opened, 180_000, () => stop.current))) throw Error("unknown");
           await w.mark(opened, "confirmed");
-          const next = await w.withSigner((s) => quoteCall(c, s, [], q.request));
-          if (!next.sim.ok) throw Error("simulation");
+          const remainingSent = w.sent.filter((x) => x.txid !== opened);
+          const next = await w.withSigner((s) => quoteCall(c, s, remainingSent, q.request));
+          if (!next.sim.ok || (next.sim.appended?.length ?? 0) > 0) throw Error("simulation");
           if (next.draft.fee > q.estimate * 2n) throw Error("fee");
           transfer = next.draft;
         }
@@ -284,7 +285,9 @@ export function ReviewCard({ draft, symbol }: { draft: Draft; symbol: string }) 
         <Line label={t("send.token")}>
           <code title={q.token.mint}>{short(q.token.mint, 6, 6)}</code>
         </Line>
-        {program && <Line label={t("asset.program")}>{program}</Line>}
+        <Line label={t("asset.program")}>
+          {program ?? <code title={q.token.program}>{short(q.token.program, 6, 6)}</code>}
+        </Line>
         {q.open && (
           <Line label={t("send.accountDeposit")}>{bomx(q.open.draft.deposit)} BOMX</Line>
         )}
@@ -297,6 +300,16 @@ export function ReviewCard({ draft, symbol }: { draft: Draft; symbol: string }) 
           {bomx(bomxCost)} BOMX
         </Line>
       </div>
+      {!program && (
+        <Alert
+          tone="warn"
+          text={
+            q.open
+              ? "Unverified custom token program — verify the program ID before depositing BOMX."
+              : "Unverified custom token program — verify the program ID before confirming."
+          }
+        />
+      )}
       {q.open && <Alert tone="info" text={t("send.openNotice")} />}
     </div>
   );
