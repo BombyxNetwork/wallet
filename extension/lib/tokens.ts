@@ -20,6 +20,9 @@ export type Token = {
 export function holdingId(program: string, mint: string, owner: string) {
   return pda(program, [utf8("acct"), fromHex(mint, 32), fromHex(owner, 32)]);
 }
+export function allowanceId(program: string, tokenAccount: string, spender: string) {
+  return pda(program, [utf8("allow"), fromHex(tokenAccount, 32), fromHex(spender, 32)]);
+}
 export function parseHolding(dataHex: string) {
   const b = fromHex(dataHex);
   if ((b.length !== HOLDING_LEN && b.length !== LEGACY_HOLDING_LEN) || b[0] !== 0x41) throw Error("token");

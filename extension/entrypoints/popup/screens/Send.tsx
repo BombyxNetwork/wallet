@@ -117,7 +117,8 @@ export function Send({ asset }: { asset?: string }) {
           await w.mark(opened, "confirmed");
           const remainingSent = w.sent.filter((x) => x.txid !== opened);
           const next = await w.withSigner((s) => quoteCall(c, s, remainingSent, q.request));
-          if (!next.sim.ok || (next.sim.appended?.length ?? 0) > 0) throw Error("simulation");
+          const nextWithdrawals = next.sim.withdrawals ?? next.sim.appended ?? [];
+          if (!next.sim.ok || nextWithdrawals.length > 0) throw Error("simulation");
           if (next.draft.fee > q.estimate * 2n) throw Error("fee");
           transfer = next.draft;
         }

@@ -3,7 +3,7 @@ import { contractCall, payment, fitGas, MAX_GAS, type CallRequest, type Contract
 import { systemProgram } from "./programs";
 import { spendable, type Sent } from "./keyring";
 import { api, checkPayee, type Chain, type Network } from "./network";
-import { parseHolding, parseMint, holdingId, tokenTransfer, HOLDING_LEN, type Token } from "./tokens";
+import { parseHolding, parseMint, holdingId, allowanceId, tokenTransfer, HOLDING_LEN, type Token } from "./tokens";
 import type { CallInput } from "./provider";
 import type { Signer } from "./vault";
 
@@ -80,7 +80,8 @@ export async function quoteToken(chain: Chain, s: Signer, sent: Sent[], token: T
   const plan = await tokenTransfer(chain.rpc, token, s.owner, recipient, amount);
   if (!plan.open) {
     const q = await quoteCall(chain, s, sent, plan.transfer);
-    if (!q.sim.ok || (q.sim.appended?.length ?? 0) > 0) throw Error("simulation");
+    const withdrawals = q.sim.withdrawals ?? q.sim.appended ?? [];
+    if (!q.sim.ok || withdrawals.length > 0) throw Error("simulation");
     return {
       token,
       to: plan.to,
@@ -93,7 +94,8 @@ export async function quoteToken(chain: Chain, s: Signer, sent: Sent[], token: T
     } satisfies TokenQuote;
   }
   const sim = await simulate(chain.rpc, s, plan.open);
-  if (!sim.ok || (sim.appended?.length ?? 0) > 0) throw Error("simulation");
+  const openWithdrawals = sim.withdrawals ?? sim.appended ?? [];
+  if (!sim.ok || openWithdrawals.length > 0) throw Error("simulation");
   const { payer, list, r } = await funding(chain, s, sent);
   const open = { sim, draft: contractCall(payer, list, { ...plan.open, gasLimit: sim.gas }, r) };
   const estimate = contractCall(payer, list, { ...plan.transfer, gasLimit: sim.gas }, r).fee;
@@ -223,7 +225,9 @@ export type CallRisks = { appended: AppendedOut[]; cpiSystemPrograms: string[] }
 
 export function callRiskSummary(owner: string, program: string, sim: SimulateResult): CallRisks {
   const appended: AppendedOut[] = [];
-  for (const a of sim.appended ?? []) {
+  // Prefer `sim.withdrawals` (excludes synthetic unused gas refund) when supported by the node.
+  const outs = sim.withdrawals ?? sim.appended ?? [];
+  for (const a of outs) {
     let amount = 0n;
     try {
       amount = parseDec(String(a.amount), "appended amount", MAX_AMOUNT);
@@ -233,8 +237,8 @@ export function callRiskSummary(owner: string, program: string, sim: SimulateRes
     let recipient: string | null = null;
     try {
       const raw = fromHex(a.txout_hex);
-      // TxOut binary format: amount (8B LE) || lock_tag (1B) || Address (32B for Pay=0 or Timed=1).
-      if (raw.length >= 41 && (raw[8] === 0 || raw[8] === 1)) {
+      // TxOut binary format: amount (8B LE) || lock_tag (1B) || Address (32B for LOCK_PAY=0 or LOCK_TIMED=3).
+      if (raw.length >= 41 && (raw[8] === 0 || raw[8] === 3)) {
         recipient = toHex(raw.subarray(9, 41));
       }
     } catch {
@@ -287,6 +291,10 @@ export async function allowanceChanges(rpc: NodeRpc, owner: string, sim: Simulat
     if (!al || al.owner !== owner) continue;
     const prog = c.account?.owner ?? prev?.owner;
     if (!prog) continue;
+    if (after && c.account?.owner !== prog) continue;
+    if (before && prev?.owner !== prog) continue;
+    if (before && after && (before.tokenAccount !== after.tokenAccount || before.spender !== after.spender || before.owner !== after.owner)) continue;
+    if (c.id !== allowanceId(prog, al.tokenAccount, al.spender)) continue;
     // Resolve TokenAccount from post-tx changed_accounts FIRST so same-tx `brc1::init_account` + `brc1::approve`
     // can never hide an unlimited spending approval from the user.
     const ta = postMap.get(al.tokenAccount) ?? (await rpc.getAccount(al.tokenAccount));
