@@ -5,7 +5,7 @@ import { systemProgram } from "../../../lib/programs";
 import { WalletIcon } from "../../../components/kit/WalletIcon";
 import { useTask, useWallet, notify, errorKey, payeeErrors } from "../wallet";
 import { Header, Avatar, Alert, Line, SiteMark, Spinner, bomx, short, hostOf } from "../parts";
-import { quotePayment, quoteCall, submit, describeCall, tokenChanges, allowanceChanges, callRequest, type Simulation, type Decoded, type TokenChange, type AllowanceChange } from "../../../lib/ops";
+import { quotePayment, quoteCall, submit, describeCall, tokenChanges, allowanceChanges, callRiskSummary, callRequest, type Simulation, type Decoded, type TokenChange, type AllowanceChange, type CallRisks } from "../../../lib/ops";
 import type { Payment, ContractCall } from "../../../lib/build";
 import { api, type Chain } from "../../../lib/network";
 import { formatUnits, parseMint } from "../../../lib/tokens";
@@ -20,6 +20,7 @@ type Prepared =
       decoded: Decoded;
       changes: (TokenChange & { decimals: number; symbol: string })[];
       allowances: (AllowanceChange & { decimals: number; symbol: string })[];
+      risks: CallRisks;
     };
 
 export function Approval() {
@@ -60,8 +61,9 @@ export function Approval() {
         allowanceChanges(c.rpc, account.owner, q.sim),
       ]);
       const metaFor = async (mint: string) => {
+        const postMint = q.sim.changed_accounts?.find((x) => x.id === mint)?.account;
         const [m, info] = await Promise.all([
-          c.rpc.getAccount(mint),
+          postMint ? Promise.resolve(postMint) : c.rpc.getAccount(mint),
           api(w.net, "/api/token/" + mint).catch(() => null),
         ]);
         const decimals = m?.data_hex ? parseMint(m.data_hex).decimals : 0;
@@ -70,7 +72,8 @@ export function Approval() {
       };
       const changes = await Promise.all(raw.map(async (x) => ({ ...x, ...(await metaFor(x.mint)) })));
       const allowances = await Promise.all(rawAllow.map(async (x) => ({ ...x, ...(await metaFor(x.mint)) })));
-      setPrep({ kind: "call", draft: q.sim.ok ? q.draft : undefined, sim: q.sim, decoded, changes, allowances });
+      const risks = callRiskSummary(account.owner, a.program, q.sim);
+      setPrep({ kind: "call", draft: q.sim.ok ? q.draft : undefined, sim: q.sim, decoded, changes, allowances, risks });
     })().catch((e) => {
       const key = errorKey(e);
       setProblem(key);
@@ -242,7 +245,7 @@ export function Approval() {
 function CallReview({ prep }: { prep: Extract<Prepared, { kind: "call" }> }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const { sim, decoded, draft, changes, allowances } = prep;
+  const { sim, decoded, draft, changes, allowances, risks } = prep;
   const verifiedSystem = systemProgram(decoded.program);
   return (
     <>
@@ -257,7 +260,16 @@ function CallReview({ prep }: { prep: Extract<Prepared, { kind: "call" }> }) {
             <code title={decoded.program}>{short(decoded.program, 6, 6)}</code>
           </span>
         </Line>
-        <Line label={t("approval.instruction")}>{decoded.instruction ? <code>{decoded.instruction}</code> : <span className="muted">{t("approval.unknownInstruction")}</span>}</Line>
+        <Line label={t("approval.instruction")}>
+          {decoded.instruction ? (
+            <code>
+              {decoded.instruction}
+              {!verifiedSystem && " (self-reported)"}
+            </code>
+          ) : (
+            <span className="muted">{t("approval.unknownInstruction")}</span>
+          )}
+        </Line>
         {decoded.args.map(([k, v]) => (
           <Line key={k} label={<span className="arg">{k}</span>}>
             <code title={v}>{v.length > 24 ? short(v, 10, 8) : v}</code>
@@ -333,6 +345,33 @@ function CallReview({ prep }: { prep: Extract<Prepared, { kind: "call" }> }) {
               </Line>
             );
           })}
+        </div>
+      )}
+      {risks.cpiSystemPrograms.length > 0 && (
+        <div className="card">
+          <small className="card-title">System program access (warning)</small>
+          <Line label="Invokes / modifies">
+            <b className="neg">{risks.cpiSystemPrograms.join(", ")}</b>
+          </Line>
+        </div>
+      )}
+      {risks.appended.length > 0 && (
+        <div className="card">
+          <small className="card-title">Contract BOMX payouts</small>
+          {risks.appended.map((out, idx) => (
+            <Line
+              key={idx}
+              label={
+                out.recipient ? (
+                  <code title={out.recipient}>{out.isOther ? `to ${short(out.recipient, 6, 4)}` : "to you"}</code>
+                ) : (
+                  <span>contract output</span>
+                )
+              }
+            >
+              <b className={out.isOther ? "neg" : "pos"}>{bomx(out.amount)} BOMX</b>
+            </Line>
+          ))}
         </div>
       )}
       {draft && (

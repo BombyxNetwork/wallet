@@ -218,8 +218,67 @@ export async function tokenChanges(rpc: NodeRpc, owner: string, sim: SimulateRes
   return out;
 }
 
+export type AppendedOut = { amount: bigint; recipient: string | null; isOther: boolean };
+export type CallRisks = { appended: AppendedOut[]; cpiSystemPrograms: string[] };
+
+export function callRiskSummary(owner: string, program: string, sim: SimulateResult): CallRisks {
+  const appended: AppendedOut[] = [];
+  for (const a of sim.appended ?? []) {
+    let amount = 0n;
+    try {
+      amount = parseDec(String(a.amount), "appended amount", MAX_AMOUNT);
+    } catch {
+      amount = 0n;
+    }
+    let recipient: string | null = null;
+    try {
+      const raw = fromHex(a.txout_hex);
+      // TxOut binary format: amount (8B LE) || lock_tag (1B) || Address (32B for Pay=0 or Timed=1).
+      if (raw.length >= 41 && (raw[8] === 0 || raw[8] === 1)) {
+        recipient = toHex(raw.subarray(9, 41));
+      }
+    } catch {
+      recipient = null;
+    }
+    appended.push({ amount, recipient, isOther: recipient === null || recipient !== owner });
+  }
+  const cpiSet = new Set<string>();
+  const directSystem = systemProgram(program);
+  if (!directSystem) {
+    for (const lp of sim.log_programs ?? []) {
+      const name = systemProgram(lp);
+      if (name) cpiSet.add(name);
+    }
+    for (const c of sim.changed_accounts ?? []) {
+      const name = c.account?.owner ? systemProgram(c.account.owner) : null;
+      if (name) cpiSet.add(name);
+    }
+  }
+  return { appended, cpiSystemPrograms: Array.from(cpiSet) };
+}
+
 export async function allowanceChanges(rpc: NodeRpc, owner: string, sim: SimulateResult): Promise<AllowanceChange[]> {
   const out: AllowanceChange[] = [];
+  const postMap = new Map<string, { owner: string; data_hex: string }>();
+  for (const c of sim.changed_accounts ?? []) {
+    if (c.account) postMap.set(c.id, c.account);
+  }
+  const mintOwners = new Map<string, string | null>();
+  const verifiedMintOwner = async (mint: string): Promise<string | null> => {
+    if (mintOwners.has(mint)) return mintOwners.get(mint)!;
+    const acc = postMap.get(mint) ?? (await rpc.getAccount(mint));
+    let prog: string | null = null;
+    if (acc?.data_hex) {
+      try {
+        parseMint(acc.data_hex);
+        prog = acc.owner;
+      } catch {
+        prog = null;
+      }
+    }
+    mintOwners.set(mint, prog);
+    return prog;
+  };
   for (const c of sim.changed_accounts ?? []) {
     const after = c.account?.data_hex ? safeAllowance(c.account.data_hex) : null;
     const prev = await rpc.getAccount(c.id);
@@ -228,10 +287,14 @@ export async function allowanceChanges(rpc: NodeRpc, owner: string, sim: Simulat
     if (!al || al.owner !== owner) continue;
     const prog = c.account?.owner ?? prev?.owner;
     if (!prog) continue;
-    // Resolve underlying TokenAccount to identify the mint being approved.
-    const ta = await rpc.getAccount(al.tokenAccount);
+    // Resolve TokenAccount from post-tx changed_accounts FIRST so same-tx `brc1::init_account` + `brc1::approve`
+    // can never hide an unlimited spending approval from the user.
+    const ta = postMap.get(al.tokenAccount) ?? (await rpc.getAccount(al.tokenAccount));
     const holding = ta?.data_hex ? safeHolding(ta.data_hex) : null;
     if (!holding || ta?.owner !== prog || holding.holder !== owner) continue;
+    const mintProg = await verifiedMintOwner(holding.mint);
+    if (!mintProg || mintProg !== prog) continue;
+    if (al.tokenAccount !== holdingId(prog, holding.mint, owner)) continue;
     out.push({
       account: c.id,
       tokenAccount: al.tokenAccount,

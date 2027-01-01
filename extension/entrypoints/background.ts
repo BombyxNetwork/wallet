@@ -84,9 +84,15 @@ export default defineBackground(() => {
     await session.remove("seed");
     await chrome.alarms.clear("autolock");
   }
+  let netCache: { key: string; value: string; at: number } | null = null;
   async function network() {
     const { net } = await local.get("net");
-    return (await connect(normalize(net))).network;
+    const norm = normalize(net);
+    const key = JSON.stringify(norm);
+    if (netCache && netCache.key === key && Date.now() - netCache.at < 60_000) return netCache.value;
+    const value = (await connect(norm)).network;
+    netCache = { key, value, at: Date.now() };
+    return value;
   }
   async function trusted(m: any, sender: chrome.runtime.MessageSender, p: Pending | undefined) {
     const url = sender.url!;
@@ -199,6 +205,30 @@ export default defineBackground(() => {
     return { pending: true };
   }
   chrome.runtime.onMessage.addListener((m, sender, respond) => {
+    // Handle read-only getNetwork outside the global "bombyx-requests" mutex so an untrusted page
+    // cannot hold the IPC lock for 15s during an outbound RPC fetch.
+    if (
+      m &&
+      typeof m === "object" &&
+      m.type === "request" &&
+      typeof m.id === "string" &&
+      m.id.length === 36 &&
+      m.action?.method === "getNetwork" &&
+      sender.id === chrome.runtime.id &&
+      sender.url &&
+      sender.tab?.id &&
+      sender.documentId &&
+      sender.origin &&
+      sender.frameId === 0 &&
+      allowed(sender.origin) &&
+      new URL(sender.url).origin === sender.origin
+    ) {
+      ready
+        .then(() => network())
+        .then((result) => respond({ id: m.id, result }))
+        .catch(() => respond({ id: m.id, error: "Network unavailable" }));
+      return true;
+    }
     serial(() => handle(m, sender)).then(respond, (e) =>
       respond(e instanceof Error && e.message === "Invalid request" ? { error: e.message } : null),
     );
