@@ -1,4 +1,4 @@
-import { parseAddress, parseDec, MAX_AMOUNT, decodeEvent, parseIdl, fromHex, toHex, type Idl, type NodeRpc, type SimulateResult } from "@bombyx/sdk";
+import { parseAddress, parseDec, MAX_AMOUNT, decodeEvent, parseIdl, fromHex, toHex, RpcError, RpcCode, type Idl, type NodeRpc, type SimulateResult } from "@bombyx/sdk";
 import { contractCall, payment, fitGas, MAX_GAS, type CallRequest, type ContractCall, type Payment } from "./build";
 import { isLoaderProgram, systemProgram } from "./programs";
 import { spendable, type Sent } from "./keyring";
@@ -10,10 +10,41 @@ import type { Signer } from "./vault";
 export async function coins(chain: Chain, s: Pick<Signer, "owner">, sent: Sent[]) {
   return spendable(await chain.rpc.getUtxos(s.owner, { timed: true }), sent);
 }
-export async function rate(chain: Chain) {
-  const fee = await chain.rpc.estimateFee();
-  const r = parseDec(String(fee.atoms_per_byte), "fee rate", MAX_AMOUNT);
-  return r > 0n ? r : 1n;
+export type FeeSpeed = "standard" | "fast";
+
+/** Hard ceiling on wallet-accepted fee rate (0.001 BOMX/byte) to stop a rogue RPC from draining funds. */
+export const MAX_SAFE_BYTE_FEE_RATE = 100_000n;
+
+/** Computes the minimum RBF replacement fee rate (>= +15% and strictly higher than `previous`, capped at `MAX_SAFE_BYTE_FEE_RATE`). */
+export function bumpFeeRate(previous: bigint): bigint {
+  const base = previous > 0n ? previous : 1n;
+  const bumped = (base * 115n + 99n) / 100n;
+  const next = bumped > base ? bumped : base + 1n;
+  if (next > MAX_SAFE_BYTE_FEE_RATE) throw Error("feeRateLimit");
+  return next;
+}
+
+export async function rate(chain: Chain, speed: FeeSpeed = "standard") {
+  let floor = 1n;
+  try {
+    const fee = await chain.rpc.estimateFee();
+    const r = parseDec(String(fee.atoms_per_byte), "fee rate", MAX_AMOUNT);
+    if (r > MAX_SAFE_BYTE_FEE_RATE) throw Error("feeRateLimit");
+    if (r > floor) floor = r;
+  } catch (e) {
+    if (e instanceof Error && e.message === "feeRateLimit") throw e;
+    // keep default floor if estimateFee is unavailable
+  }
+  try {
+    const pf = await chain.rpc.getRecentPriorityFees();
+    const raw = speed === "fast" ? pf.byte_fee_p90 : pf.byte_fee_p50;
+    const p = parseDec(String(raw), "priority fee rate", MAX_AMOUNT);
+    if (p > MAX_SAFE_BYTE_FEE_RATE) throw Error("feeRateLimit");
+    return p > floor ? p : floor;
+  } catch (e) {
+    if (e instanceof Error && e.message === "feeRateLimit") throw e;
+    return floor;
+  }
 }
 export async function funding(chain: Chain, s: Signer, sent: Sent[]) {
   const [list, r, policy] = await Promise.all([coins(chain, s, sent), rate(chain), chain.rpc.getPolicy(s.owner)]);
@@ -102,8 +133,27 @@ export async function quoteToken(chain: Chain, s: Signer, sent: Sent[], token: T
   return { token, to: plan.to, recipient, amount, open, transfer: null, request: plan.transfer, estimate } satisfies TokenQuote;
 }
 
-export async function submit(chain: Chain, signed: { tx_hex: string; txid: string }) {
-  const id = await chain.rpc.sendRawTx(signed.tx_hex);
+export async function submit(
+  chain: Chain,
+  signed: { tx_hex: string; txid: string },
+  opts?: { protected?: boolean; allowPublicFallback?: boolean },
+) {
+  let id: string;
+  if (opts?.protected) {
+    try {
+      id = await chain.rpc.sendProtectedTx(signed.tx_hex);
+    } catch (err) {
+      // Fail closed by default so anti-sandwich txs are never silently leaked to the public mempool
+      // on transient network/429/5xx errors or rejections. Only fall back on explicit opt-in AND -32601.
+      if (opts.allowPublicFallback && err instanceof RpcError && err.code === RpcCode.METHOD_NOT_FOUND) {
+        id = await chain.rpc.sendRawTx(signed.tx_hex);
+      } else {
+        throw err;
+      }
+    }
+  } else {
+    id = await chain.rpc.sendRawTx(signed.tx_hex);
+  }
   if (id !== signed.txid) throw Error("unknown");
   return id;
 }
@@ -121,7 +171,7 @@ export async function confirmation(chain: Chain, txid: string, ms = 180_000, sto
 function decodeLoaderInstruction(data: string): { instruction: string | null; args: [string, string][] } {
   try {
     const b = fromHex(data);
-    if (b.length < 33) return { instruction: null, args: [] };
+    if (b.length < 33 || b.length > 16_384) return { instruction: null, args: [] };
     const op = b[0];
     const target = toHex(b.subarray(1, 33));
     if (op === 0) {
@@ -153,6 +203,50 @@ function decodeLoaderInstruction(data: string): { instruction: string | null; ar
           ],
         };
       }
+    }
+    if (op === 2 && b.length > 33) {
+      return {
+        instruction: "upgrade",
+        args: [
+          ["target_program", target],
+          ["bytecode_bytes", String(b.length - 33)],
+        ],
+      };
+    }
+    if (op === 3 && b.length > 37) {
+      const offset = new DataView(b.buffer, b.byteOffset + 33, 4).getUint32(0, true);
+      const chunkLen = b.length - 37;
+      if (offset + chunkLen <= 524_288) {
+        return {
+          instruction: "write_buffer",
+          args: [
+            ["buffer_tag", target],
+            ["offset", String(offset)],
+            ["chunk_bytes", String(chunkLen)],
+          ],
+        };
+      }
+    }
+    if (op === 4 && b.length === 65) {
+      return {
+        instruction: "upgrade_from_buffer",
+        args: [
+          ["target_program", target],
+          ["buffer_tag", toHex(b.subarray(33, 65))],
+        ],
+      };
+    }
+    if (op === 5 && b.length === 33) {
+      return {
+        instruction: "close_program",
+        args: [["target_program", target]],
+      };
+    }
+    if (op === 6 && b.length === 33) {
+      return {
+        instruction: "close_buffer",
+        args: [["buffer_tag", target]],
+      };
     }
   } catch {
     // fall through to unknown instruction

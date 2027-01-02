@@ -26,6 +26,8 @@ import {
   SIG_LEN,
   SYSTEM_PROGRAMS,
   loaderId,
+  RpcError,
+  RpcCode,
   type Prepared,
 } from "@bombyx/sdk";
 import { action, allowed } from "../lib/provider";
@@ -36,7 +38,7 @@ import { spendable, ensureAccounts, describe as describeAccount, type Sent, type
 import { holdingId, parseHolding, parseMint, formatUnits, parseUnits, transferData, initAccountData, tokenTransfer, HOLDING_LEN } from "../lib/tokens";
 import { isPayment, timedOutputs } from "../lib/outputs";
 import { systemProgram } from "../lib/programs";
-import { decodeInstruction, describeCall, quotePayment, callRiskSummary, staticWritableRisks } from "../lib/ops";
+import { bumpFeeRate, decodeInstruction, describeCall, quotePayment, rate, submit, callRiskSummary, staticWritableRisks } from "../lib/ops";
 import { resources } from "../lib/i18n";
 
 const brc1 = parseIdl(readFileSync("../sdk/bombyx/chain/contracts/standards/brc1/brc1.idl.json", "utf8"));
@@ -519,4 +521,75 @@ test("approvals recognize loaderId natively and flag static system-program/writa
   } as any;
   const staticRisks = await staticWritableRisks(fakeRpc, owner, evilProg, [{ id: metaId, writable: true }]);
   assert.deepEqual(staticRisks, [{ id: metaId, label: "Program metadata / authority" }]);
+
+  // v0.8 LoaderV2 human-readable signing previews
+  const bufTag = "cd".repeat(32);
+  const up = await describeCall(defaults, loader, "02" + targetProg + "0061736d");
+  assert.equal(up.instruction, "upgrade");
+  assert.deepEqual(up.args, [["target_program", targetProg], ["bytecode_bytes", "4"]]);
+
+  const wb = await describeCall(defaults, loader, "03" + bufTag + "10000000" + "aabbcc");
+  assert.equal(wb.instruction, "write_buffer");
+  assert.deepEqual(wb.args, [["buffer_tag", bufTag], ["offset", "16"], ["chunk_bytes", "3"]]);
+  // Empty 0-byte write_buffer chunk must NOT decode as valid write_buffer (matches on-chain LoaderIx::decode).
+  const wbEmpty = await describeCall(defaults, loader, "03" + bufTag + "00000000");
+  assert.equal(wbEmpty.instruction, null);
+
+  const upBuf = await describeCall(defaults, loader, "04" + targetProg + bufTag);
+  assert.equal(upBuf.instruction, "upgrade_from_buffer");
+  assert.deepEqual(upBuf.args, [["target_program", targetProg], ["buffer_tag", bufTag]]);
+
+  const closeProg = await describeCall(defaults, loader, "05" + targetProg);
+  assert.equal(closeProg.instruction, "close_program");
+  assert.deepEqual(closeProg.args, [["target_program", targetProg]]);
+
+  const closeBuf = await describeCall(defaults, loader, "06" + bufTag);
+  assert.equal(closeBuf.instruction, "close_buffer");
+  assert.deepEqual(closeBuf.args, [["buffer_tag", bufTag]]);
+
+  // RBF fee bump, priority fee recommendation + hard fee ceiling, and Protected Send fail-closed behavior
+  assert.equal(bumpFeeRate(1n), 2n);
+  assert.equal(bumpFeeRate(10n), 12n);
+  assert.equal(bumpFeeRate(100n), 115n);
+  assert.throws(() => bumpFeeRate(100_000n), /feeRateLimit/);
+
+  const mockChain = {
+    rpc: {
+      estimateFee: async () => ({ atoms_per_byte: 2, blocks: 3 }),
+      getRecentPriorityFees: async () => ({ byte_fee_p50: 4, byte_fee_p90: 9 }),
+      sendProtectedTx: async () => "aa".repeat(48),
+      sendRawTx: async () => "bb".repeat(48),
+    },
+  } as any;
+  assert.equal(await rate(mockChain, "standard"), 4n);
+  assert.equal(await rate(mockChain, "fast"), 9n);
+  assert.equal(await submit(mockChain, { tx_hex: "00", txid: "aa".repeat(48) }, { protected: true }), "aa".repeat(48));
+
+  // Rogue RPC returning astronomical fee rate must be rejected rather than silently draining wallet.
+  const rogueFeeChain = {
+    rpc: {
+      estimateFee: async () => ({ atoms_per_byte: 2, blocks: 3 }),
+      getRecentPriorityFees: async () => ({ byte_fee_p50: 10_000_000_000, byte_fee_p90: 10_000_000_000 }),
+    },
+  } as any;
+  await assert.rejects(() => rate(rogueFeeChain, "fast"), /feeRateLimit/);
+
+  // Protected Send must FAIL CLOSED on transient/network errors (never leak to public mempool).
+  const transientChain = {
+    rpc: {
+      sendProtectedTx: async () => { throw new Error("502 upstream"); },
+      sendRawTx: async () => { throw new Error("must not be called"); },
+    },
+  } as any;
+  await assert.rejects(() => submit(transientChain, { tx_hex: "00", txid: "bb".repeat(48) }, { protected: true, allowPublicFallback: true }), /502/);
+
+  // Explicit opt-in fallback ONLY on RpcCode.METHOD_NOT_FOUND (-32601).
+  const legacyV07Chain = {
+    rpc: {
+      sendProtectedTx: async () => { throw new RpcError(RpcCode.METHOD_NOT_FOUND, "method not found"); },
+      sendRawTx: async () => "bb".repeat(48),
+    },
+  } as any;
+  await assert.rejects(() => submit(legacyV07Chain, { tx_hex: "00", txid: "bb".repeat(48) }, { protected: true }));
+  assert.equal(await submit(legacyV07Chain, { tx_hex: "00", txid: "bb".repeat(48) }, { protected: true, allowPublicFallback: true }), "bb".repeat(48));
 });

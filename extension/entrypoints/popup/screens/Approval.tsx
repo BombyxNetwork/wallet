@@ -316,7 +316,13 @@ function CallReview({ prep }: { prep: Extract<Prepared, { kind: "call" }> }) {
                 ? "Transfers or permanently renounces program authority"
                 : decoded.instruction === "set_idl"
                   ? "Overwrites on-chain program IDL metadata"
-                  : "Modifies on-chain program metadata / authority"}
+                  : decoded.instruction === "upgrade" || decoded.instruction === "upgrade_from_buffer"
+                    ? "Replaces executable on-chain program bytecode"
+                    : decoded.instruction === "close_program"
+                      ? "Permanently closes program and reclaims its rent"
+                      : decoded.instruction === "write_buffer" || decoded.instruction === "close_buffer"
+                        ? "Modifies or closes a program upgrade staging buffer"
+                        : "Modifies on-chain program metadata / authority"}
             </b>
           </Line>
         </div>
